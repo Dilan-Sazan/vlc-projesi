@@ -5,41 +5,65 @@ namespace vlc {
 void ChipSync::reset() {
   locked_ = false;
   t2_ = 0;
+  skew16_ = 0;
+  lastHigh_ = 0;
   sum_ = 0;
+  highSum_ = 0;
   count_ = 0;
 }
 
-int ChipSync::onPulse(uint32_t dur) {
-  const uint64_t d = dur;
+int ChipSync::onPulse(uint8_t level, uint32_t dur) {
   if (!locked_) {
-    // |dur - ortalama| <= ortalama/4  <=>  4*|dur*count - sum| <= sum
-    int64_t diff = (int64_t)(d * count_) - (int64_t)sum_;
+    if (level) {
+      lastHigh_ = dur;
+      return 0;
+    }
+    if (!lastHigh_) return 0;
+    uint64_t period = (uint64_t)lastHigh_ + dur;  // = 4 Tc
+    uint32_t high = lastHigh_;
+    lastHigh_ = 0;
+    int64_t diff = (int64_t)(period * count_) - (int64_t)sum_;
     if (diff < 0) diff = -diff;
-    if (count_ && 4 * (uint64_t)diff <= sum_) {
-      sum_ += d;
-      if (++count_ >= kAcqPulses) {
-        t2_ = (uint32_t)(sum_ / count_);
+    if (count_ && 8 * (uint64_t)diff <= sum_) {
+      sum_ += period;
+      highSum_ += high;
+      if (++count_ >= kAcqPeriods) {
+        t2_ = (uint32_t)(sum_ / (2 * (uint64_t)count_));
+        skew16_ = (int32_t)(t2_ * 16) - (int32_t)((highSum_ * 16) / count_);
         locked_ = true;
       }
     } else {
-      sum_ = d;
+      sum_ = period;
+      highSum_ = high;
       count_ = 1;
     }
     return 0;
   }
-  const uint64_t t2 = t2_;
+  const int32_t skew = skew16_ / 16;
+  int64_t d = (int64_t)dur + (level ? skew : -skew);  // asimetri telafisi
+  if (d < 0) d = 0;
+  const int64_t t2 = t2_;
   if (4 * d < t2) {
     reset();
     return -1;
   }
-  if (4 * d < 3 * t2) return 1;
-  if (4 * d < 5 * t2) {
-    int32_t delta = ((int32_t)dur - (int32_t)t2_) / (1 << kTrackShift);
-    t2_ = (uint32_t)((int32_t)t2_ + delta);
-    return 2;
+  int n;
+  if (4 * d < 3 * t2) {
+    n = 1;
+  } else if (4 * d < 5 * t2) {
+    n = 2;
+  } else {
+    reset();
+    return -1;
   }
-  reset();
-  return -1;
+  // Asimetri izleme: yuksek darbe hala kisa (e < 0) ya da dusuk darbe hala uzunsa (e > 0) kestirim buyur
+  int32_t e16 = (int32_t)(d * 16 - (int64_t)n * t2 * 8);
+  skew16_ += (level ? -e16 : e16) / 16;
+  if (n == 2) {
+    int32_t delta = (int32_t)((d - t2) / (1 << kTrackShift));
+    t2_ = (uint32_t)((int32_t)t2_ + delta);
+  }
+  return n;
 }
 
 int ManchesterBits::pushChip(uint8_t chip, bool allowSlip) {
@@ -177,7 +201,7 @@ RxResult VlcRx::onPulse(uint8_t level, uint32_t durUs) {
     return result;
   }
 
-  int n = sync_.onPulse(durUs);
+  int n = sync_.onPulse(level, durUs);
   if (n < 0) {
     if (!frame_.hunting()) syncLosses++;
     resetChain();

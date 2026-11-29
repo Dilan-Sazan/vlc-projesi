@@ -90,23 +90,30 @@ class PpmSymbols {
   bool have_;
 };
 
-// Onsozden cip suresini kestirir; darbeleri 1 veya 2 cipe cevirir.
+// Onsozden cip suresini ve darbe asimetrisini kestirir; darbeleri 1 veya 2 cipe cevirir.
+// 0xAA onsozu Manchester'da 2 cip yuksek + 2 cip dusuk darbeler uretir. Periyot (yuksek + ardindan gelen
+// dusuk = 4 Tc) karsilastiricinin asimetrisinden etkilenmez; yuksek darbelerin 2 Tc'den kisaligi asimetridir.
+// Kilitten sonra her darbenin karar hatasiyla asimetri kestirimi surekli guncellenir (1/16 adim):
+// boylece onsozdeki az sayidaki olcumun gurultusu cerceve boyunca sonumlenir.
 class ChipSync {
  public:
-  static constexpr uint32_t kAcqPulses = 8;  // kilit icin ardisik tutarli uzun darbe
-  static constexpr int kTrackShift = 4;      // t2 += (sure - t2) / 16
+  static constexpr uint32_t kAcqPeriods = 4;  // kilit icin ardisik tutarli periyot (8 darbe)
+  static constexpr int kTrackShift = 4;       // t2 += (sure - t2) / 16
 
   ChipSync() { reset(); }
   void reset();
   // Donus: cip sayisi (0, 1, 2) veya senkron kaybinda -1
-  int onPulse(uint32_t durUs);
+  int onPulse(uint8_t level, uint32_t durUs);
   bool locked() const { return locked_; }
   uint32_t chipUs() const { return t2_ / 2; }
+  int32_t skewUs() const { return skew16_ / 16; }
 
  private:
   bool locked_;
-  uint32_t t2_;  // 2*Tc kestirimi (us)
-  uint64_t sum_;
+  uint32_t t2_;     // 2*Tc kestirimi (us)
+  int32_t skew16_;  // yuksek darbelerin kisalmasi * 16 (us)
+  uint32_t lastHigh_;
+  uint64_t sum_, highSum_;
   uint32_t count_;
 };
 

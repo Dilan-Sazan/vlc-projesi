@@ -35,16 +35,24 @@ def chips_to_pulses(chips, tc_us):
     return pulses
 
 
-ACQ_PULSES = 8   # kilitlenmek icin gereken ardisik tutarli uzun darbe sayisi
+def _tdiv(a, b):
+    """C/C++ gibi sifira dogru yuvarlayan tamsayi bolme."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
+ACQ_PERIODS = 4  # kilitlenmek icin gereken ardisik tutarli periyot (yuksek + dusuk darbe)
 TRACK_SHIFT = 4  # kilitliyken t2 += (sure - t2) / 2^4 ile yavas izleme
 
 
 class ChipSync:
-    """Onsozden cip suresini kestirir, sonraki darbeleri 1 veya 2 cipe cevirir.
+    """Onsozden cip suresini ve darbe asimetrisini kestirir, darbeleri 1 veya 2 cipe cevirir.
 
-    0xAA onsozu Manchester'da 2*Tc uzunlugunda darbeler uretir; bu darbelerin
-    ortalamasi t2 = 2*Tc olarak alinir; kilitlendikten sonra her uzun darbeyle
-    t2 yavasca guncellenir (saat kaymasi ve isik kosulu degisimi icin). Kararlar:
+    0xAA onsozu Manchester'da 2*Tc yuksek + 2*Tc dusuk darbeler uretir. Periyot
+    (yuksek + ardindan gelen dusuk = 4*Tc) karsilastiricinin yuksek/dusuk asimetrisinden
+    etkilenmez; t2 = periyot/2 alinir. Yuksek darbelerin t2'den kisaligi asimetridir (skew);
+    kilitlendikten sonra yuksek darbelere skew eklenir, dusuklerden cikarilir ve her darbenin
+    karar hatasiyla skew 1/16 adimla guncellenir (firmware ile ayni tamsayi aritmetigi). Kararlar:
         sure < 0,5 Tc  -> parazit, senkron kaybi
         sure < 1,5 Tc  -> 1 cip
         sure < 2,5 Tc  -> 2 cip
@@ -57,31 +65,54 @@ class ChipSync:
     def reset(self):
         self.locked = False
         self.t2 = 0
+        self.skew16 = 0
+        self._last_high = 0
         self._sum = 0
+        self._high_sum = 0
         self._count = 0
 
-    def on_pulse(self, dur):
+    def on_pulse(self, level, dur):
         """Donus: cip sayisi (0, 1, 2) veya senkron kaybinda -1."""
         if not self.locked:
-            if self._count and abs(4 * dur * self._count - 4 * self._sum) <= self._sum:
-                self._sum += dur
+            if level:
+                self._last_high = dur
+                return 0
+            if not self._last_high:
+                return 0
+            period, high = self._last_high + dur, self._last_high
+            self._last_high = 0
+            if self._count and 8 * abs(period * self._count - self._sum) <= self._sum:
+                self._sum += period
+                self._high_sum += high
                 self._count += 1
-                if self._count >= ACQ_PULSES:
-                    self.t2 = self._sum // self._count
+                if self._count >= ACQ_PERIODS:
+                    self.t2 = self._sum // (2 * self._count)
+                    self.skew16 = self.t2 * 16 - (self._high_sum * 16) // self._count
                     self.locked = True
             else:
-                self._sum, self._count = dur, 1
+                self._sum, self._high_sum, self._count = period, high, 1
             return 0
-        if 4 * dur < self.t2:
+        skew = _tdiv(self.skew16, 16)
+        d = max(0, dur + (skew if level else -skew))
+        if 4 * d < self.t2:
             self.reset()
             return -1
-        if 4 * dur < 3 * self.t2:
-            return 1
-        if 4 * dur < 5 * self.t2:
-            self.t2 += int((dur - self.t2) / (1 << TRACK_SHIFT))
-            return 2
-        self.reset()
-        return -1
+        if 4 * d < 3 * self.t2:
+            n = 1
+        elif 4 * d < 5 * self.t2:
+            n = 2
+        else:
+            self.reset()
+            return -1
+        e16 = d * 16 - n * self.t2 * 8
+        self.skew16 += _tdiv(-e16 if level else e16, 16)
+        if n == 2:
+            self.t2 += _tdiv(d - self.t2, 1 << TRACK_SHIFT)
+        return n
+
+    @property
+    def skew(self):
+        return _tdiv(self.skew16, 16)
 
 
 NO_BIT, SLIP, VIOLATION = -1, -2, -3
@@ -125,7 +156,7 @@ class VlcRx:
         self.frame.reset()
 
     def on_pulse(self, level, dur):
-        n = self.sync.on_pulse(dur)
+        n = self.sync.on_pulse(level, dur)
         if n < 0:
             if not self.frame.hunting:
                 self.sync_losses += 1

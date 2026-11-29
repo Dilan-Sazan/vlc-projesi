@@ -1,7 +1,10 @@
-zaman,deney,yon,kosul,isik,tekrar,modulasyon,hiz_cip_s,fec,boyut_B,gonderilen,saglam,crc_hatali,uzunluk_hatali,baslik_hatali,kayip,PER,karsilastirilan_bit,bit_hatasi,fec_duzeltme,BER,BER_ust_sinir_95,sure_ms,goodput_bit_s
-2026-11-29T21:07:04,mod,AB,temas,oda,1,Manchester,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,36001,4267
-2026-11-29T21:07:24,mod,AB,temas,oda,1,NRZ-OOK,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,17400,8828
-2026-11-29T21:08:01,mod,AB,temas,oda,1,4-PPM,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34740,4421
-2026-11-29T21:08:42,mod,BA,temas,oda,1,Manchester,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,36000,4267
-2026-11-29T21:09:02,mod,BA,temas,oda,1,NRZ-OOK,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,17400,8828
-2026-11-29T21:09:39,mod,BA,temas,oda,1,4-PPM,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34740,4421
+zaman,deney,yon,kosul,isik,tekrar,modulasyon,hiz_cip_s,fec,boyut_B,gonderilen,saglam,crc_hatali,uzunluk_hatali,baslik_hatali,kayip,PER,karsilastirilan_bit,bit_hatasi,fec_duzeltme,BER,BER_ust_sinir_95,sure_ms,goodput_bit_s,asimetri_telafisi
+2026-11-29T21:07:04,mod,AB,temas,oda,1,Manchester,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,36001,4267,
+2026-11-29T21:07:24,mod,AB,temas,oda,1,NRZ-OOK,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,17400,8828,
+2026-11-29T21:08:01,mod,AB,temas,oda,1,4-PPM,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34740,4421,
+2026-11-29T21:08:42,mod,BA,temas,oda,1,Manchester,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,36000,4267,
+2026-11-29T21:09:02,mod,BA,temas,oda,1,NRZ-OOK,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,17400,8828,
+2026-11-29T21:09:39,mod,BA,temas,oda,1,4-PPM,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34740,4421,
+2026-11-29T21:30:31,mod,AB,temas,oda,1,Manchester,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34740,4421,1
+2026-11-29T21:30:50,mod,AB,temas,oda,1,NRZ-OOK,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,17400,8828,1
+2026-11-29T21:31:28,mod,AB,temas,oda,1,4-PPM,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34740,4421,1

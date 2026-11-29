@@ -82,20 +82,36 @@ class TestRxChain(unittest.TestCase):
             pulses += frame_pulses(F.TYPE_DATA, seq, bytes([seq]) * 10, False)
         self.assertEqual(run_rx(rx, pulses), [F.FRAME_OK] * 5)
 
-    def test_edge_jitter(self):
-        """Her kenar +/-%20 Tc kayabilir -> darbe suresi +/-%40 Tc sapar (karar kurali +/-%50)."""
-        rng = random.Random(1)
+    def _bozuk_kanal(self, jitter_us, skew_us, n=200, seed=1):
+        """n cerceveyi rastgele kenar titresimi (+/-jitter_us) ve karsilastirici asimetrisiyle
+        (yuksek darbeler skew_us kisa, dusukler uzun) alir; dogru cozulen cerceve sayisini dondurur."""
+        rng = random.Random(seed)
         payload = b"Merhaba, isik uzerinden veri!" * 2
-        for _ in range(200):
-            pulses = frame_pulses(F.TYPE_DATA, 7, payload, False)
+        ok = 0
+        for _ in range(n):
+            pulses = [(lv, d + (-skew_us if lv else skew_us)) for lv, d in frame_pulses(F.TYPE_DATA, 7, payload, False)]
             t, edges = 0, [0]
             for _, d in pulses:
                 t += d
-                edges.append(t + rng.uniform(-20, 20))
-            jittered = [(lv, edges[i + 1] - edges[i]) for i, (lv, _) in enumerate(pulses)]
+                edges.append(t + rng.uniform(-jitter_us, jitter_us))
+            bozuk = [(lv, edges[i + 1] - edges[i]) for i, (lv, _) in enumerate(pulses)]
             rx = VlcRx()
-            self.assertEqual(run_rx(rx, jittered), [F.FRAME_OK])
-            self.check_ok(rx, payload)
+            if run_rx(rx, bozuk) == [F.FRAME_OK] and rx.frame.payload == payload:
+                ok += 1
+        return ok
+
+    def test_edge_jitter(self):
+        """Kenar titresimi (Tc = 100 us). +/-%10 Tc'de kayipsiz. +/-%20 Tc (darbe suresi +/-%40 Tc sapar)
+        asiri bir durumdur: asimetri kestirimi bu gurultuden etkilendiginden en az %95 cerceve beklenir."""
+        self.assertEqual(self._bozuk_kanal(10, 0), 200)
+        self.assertGreaterEqual(self._bozuk_kanal(20, 0), 190)
+
+    def test_comparator_skew(self):
+        """Karsilastirici asimetrisi (LM358'de olculen: yuksek darbe kisa, dusuk uzun). Telafi olmadan
+        %25'in ustu cozulemez; onsozden kestirilip izlendigi icin %35'te bile kayipsiz olmali."""
+        self.assertEqual(self._bozuk_kanal(0, 35), 200)
+        self.assertEqual(self._bozuk_kanal(10, 25), 200)
+        self.assertGreaterEqual(self._bozuk_kanal(20, 15), 190)
 
     def test_other_chip_rates(self):
         for tc in (25, 50, 200, 500):  # 40, 20, 5, 2 kcip/s

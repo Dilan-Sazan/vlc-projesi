@@ -98,8 +98,7 @@ int runSelfTest(Print& out) {
 
   bool modOk = true;
   for (Mod m : {MOD_OOK, MOD_PPM4, MOD_MANCHESTER}) {
-    // Manchester alicisi asimetri telafisi yapmaz; OOK/PPM %35'e kadar dayanmali
-    const int32_t skewPct = m == MOD_MANCHESTER ? 10 : 35;
+    const int32_t skewPct = 35;  // karsilastirici asimetrisi: yuksek darbeler %35 kisa, dusukler %35 uzun
     for (uint32_t tc : {500u, 100u, 50u}) {  // 2, 10, 20 kslot/s
       for (int fec = 0; fec < 2; fec++) {
         for (uint8_t seq : {0, 9, 200}) {  // 0: uzun sifir dizileri (seq ve tur alanlari)
@@ -123,7 +122,7 @@ int runSelfTest(Print& out) {
       }
     }
   }
-  check(out, modOk, "OOK / 4-PPM (%35 darbe asimetrisi) ve Manchester (%10) geri dongu, DATA ve ACK");
+  check(out, modOk, "Manchester / OOK / 4-PPM geri dongu, %35 darbe asimetrisiyle, DATA ve ACK");
 
   {
     VlcRx rx(false);
