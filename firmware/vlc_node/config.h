@@ -4,7 +4,7 @@
 
 // Verici: 2N2222 tabanina 1 kOhm uzerinden
 #define PIN_LED_TX 25
-// Alici: LM358 karsilastirici cikisi, 3,3k/10k bolucu uzerinden (~2,6 V lojik)
+// Alici: LM358 karsilastirici cikisi, 1k ust / 4,7k alt bolucu uzerinden (~2,6 V lojik)
 #define PIN_RX_DIGITAL 26
 // Alici: LM358 yukseltec analog cikisi (SNR olcumu). ADC1 kanali olmali (GPIO 32-39).
 #define PIN_RX_ANALOG 34
