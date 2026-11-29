@@ -90,8 +90,9 @@ karşılaştırılmasıyla ölçülür (CRC'si bozuk çerçeveler dahil); hata y
 
 - [x] Protokol çekirdeği (CRC, Hamming, çerçeve, Manchester alıcı zinciri) — C++ ve Python, testli
 - [x] Donanım test sketch'i
-- [ ] Verici zamanlayıcı kesmesi / alıcı kenar kesmesi (PHY)
-- [ ] Geri kanal ve ARQ (SW / GBN / SR)
-- [ ] NRZ-OOK ve 4-PPM
-- [ ] Python gönderici/alıcı, test yürütücü, CSV kaydı
-- [ ] T1–T7 deneyleri ve analiz
+- [x] Verici zamanlayıcı kesmesi / alıcı kenar kesmesi (PHY), karşılaştırıcı asimetrisi telafisi
+- [x] Geri kanal ve ARQ (SW / GBN / SR)
+- [x] NRZ-OOK ve 4-PPM (firmware; Python referansında yalnız Manchester)
+- [x] Test yürütücü ve CSV kaydı (host/deney.py), grafikler (analiz/grafik.py)
+- [ ] Dosya gönderimi + SHA-256 doğrulama (rapor 7.2)
+- [ ] T1–T7 deneyleri: T3, T4, T6 temas mesafesinde ölçüldü; mesafe gerektirenler (T1, T2, T5, T7) için Rf = 100 kΩ / 1 MΩ bekleniyor
