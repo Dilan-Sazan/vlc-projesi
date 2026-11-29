@@ -8,6 +8,8 @@
 #define PIN_RX_DIGITAL 26
 // Alici: LM358 yukseltec analog cikisi (SNR olcumu). ADC1 kanali olmali (GPIO 32-39).
 #define PIN_RX_ANALOG 34
+// Karsilastirici esigi: esik bolucusu orta noktasi, 10k seri direncle (yalniz olcum/ayar icin, ADC1)
+#define PIN_THRESHOLD 35
 
 // Karsilastirici cikisi isik varken DUSUK ise 1 yapin
 #define RX_INVERTED 0

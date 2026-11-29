@@ -1,4 +1,4 @@
-// 1. hafta: LED surucu ve fotodiyot on ucunun dogrulanmasi (ESP32, Arduino-ESP32 cekirdegi 3.x)
+// 1. hafta: LED surucu ve fotodiyot on ucunun dogrulanmasi (ESP32, Arduino-ESP32 cekirdegi 3.x veya 4.x)
 //
 // Ayni sketch'i iki karta da yukleyin. Kart A'da "f 5000" yazin -> LED 5 kHz kare dalga ile
 // yanip soner (= 10 kcip/s Manchester onsozundeki darbe uzunlugu). Kart B saniyede bir,
@@ -12,7 +12,8 @@
 
 #define PIN_LED_TX 25
 #define PIN_RX_DIGITAL 26
-#define PIN_RX_ANALOG 34
+#define PIN_RX_ANALOG 34   // alici analog seviyesi (10k seri direncle)
+#define PIN_THRESHOLD 35   // karsilastirici esigi = trimpot orta bacagi (10k seri direncle)
 
 struct PulseStats {
   uint32_t count, minUs, maxUs;
@@ -20,7 +21,7 @@ struct PulseStats {
 };
 
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-static volatile PulseStats stats[2];  // [0] = dusuk darbeler, [1] = yuksek darbeler
+static PulseStats stats[2];    // [0] = dusuk darbeler, [1] = yuksek darbeler
 static volatile int64_t lastEdgeUs = 0;
 static uint32_t txFreq = 0;
 static String line;
@@ -32,7 +33,7 @@ static void IRAM_ATTR onEdge() {
   uint32_t dur = (uint32_t)(now - lastEdgeUs);
   lastEdgeUs = now;
   portENTER_CRITICAL_ISR(&mux);
-  volatile PulseStats& s = stats[ended];
+  PulseStats& s = stats[ended];
   s.count++;
   s.sumUs += dur;
   if (dur < s.minUs) s.minUs = dur;
@@ -64,7 +65,7 @@ static void setLed(int mode, uint32_t freq) {
     if (ledcAttach(PIN_LED_TX, freq, 1)) {  // 1 bit cozunurluk, gorev orani 1/2
       ledcWrite(PIN_LED_TX, 1);
       txFreq = freq;
-      Serial.printf("LED: %u Hz kare dalga (darbe suresi %u us)\n", freq, 500000u / freq);
+      Serial.printf("LED: %u Hz kare dalga (darbe suresi %u us)\n", (unsigned)freq, (unsigned)(500000u / freq));
     } else {
       Serial.println("LEDC baslatilamadi (frekans destekleniyor mu?)");
     }
@@ -88,17 +89,17 @@ static void handleCommand(String cmd) {
   }
 }
 
-static void printAnalog() {
+static void printAnalog(const char* name, int pin) {
   uint32_t mn = UINT32_MAX, mx = 0;
   uint64_t sum = 0;
   const int n = 200;
   for (int i = 0; i < n; i++) {
-    uint32_t mv = analogReadMilliVolts(PIN_RX_ANALOG);
+    uint32_t mv = analogReadMilliVolts(pin);
     sum += mv;
     if (mv < mn) mn = mv;
     if (mv > mx) mx = mv;
   }
-  Serial.printf("  analog: ort %u mV, min %u mV, max %u mV (genlik %u mV)\n", (unsigned)(sum / n), mn, mx, mx - mn);
+  Serial.printf("  %s: ort %u mV, min %u mV, max %u mV\n", name, (unsigned)(sum / n), (unsigned)mn, (unsigned)mx);
 }
 
 void setup() {
@@ -106,6 +107,7 @@ void setup() {
   delay(500);
   pinMode(PIN_RX_DIGITAL, INPUT);
   analogSetPinAttenuation(PIN_RX_ANALOG, ADC_11db);
+  analogSetPinAttenuation(PIN_THRESHOLD, ADC_11db);
   resetStats(nullptr);
   lastEdgeUs = esp_timer_get_time();
   attachInterrupt(digitalPinToInterrupt(PIN_RX_DIGITAL), onEdge, CHANGE);
@@ -129,15 +131,16 @@ void loop() {
     lastPrint = millis();
     PulseStats s[2];
     resetStats(s);
-    Serial.printf("[TX %u Hz] kenar/s: %u, dijital seviye: %d\n", txFreq, s[0].count + s[1].count,
+    Serial.printf("[TX %u Hz] kenar/s: %u, dijital seviye: %d\n", (unsigned)txFreq, (unsigned)(s[0].count + s[1].count),
                   digitalRead(PIN_RX_DIGITAL));
     const char* names[2] = {"dusuk ", "yuksek"};
     for (int i = 0; i < 2; i++) {
       if (s[i].count) {
         Serial.printf("  %s darbe: ort %u us, min %u us, max %u us (n=%u)\n", names[i],
-                      (unsigned)(s[i].sumUs / s[i].count), s[i].minUs, s[i].maxUs, s[i].count);
+                      (unsigned)(s[i].sumUs / s[i].count), (unsigned)s[i].minUs, (unsigned)s[i].maxUs, (unsigned)s[i].count);
       }
     }
-    printAnalog();
+    printAnalog("alici analog (D34)", PIN_RX_ANALOG);
+    printAnalog("esik        (D35)", PIN_THRESHOLD);
   }
 }

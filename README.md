@@ -26,7 +26,7 @@ docs/               Rapor ve şekiller
 ### Arduino IDE + ESP32
 1. Arduino IDE → **File > Preferences > Additional boards manager URLs** alanına ekleyin:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
-2. **Tools > Board > Boards Manager** → "esp32" (Espressif Systems) paketini kurun (3.x sürümü).
+2. **Tools > Board > Boards Manager** → "esp32" (Espressif Systems) paketini kurun (3.x veya 4.x; 4.0.0 ile derlendi).
 3. **Tools > Board** → *ESP32 Dev Module* seçin, kartın COM portunu seçin.
 4. **File > Open** → `firmware/vlc_node/vlc_node.ino`. `src/` klasörü otomatik derlenir.
 5. Yükleyip Seri Monitörü 115200 baud ile açın; açılışta öz-test sonucu görünür (`Oz-test BASARILI`).
@@ -42,11 +42,21 @@ python -m unittest discover -s tests -t .
 
 | Sinyal | ESP32 pini | Not |
 |---|---|---|
-| LED sürücü | GPIO 25 | 1 kΩ → 2N2222 tabanı; LED + 82–100 Ω, 5 V hattan |
-| Alıcı dijital | GPIO 26 | LM358 karşılaştırıcı çıkışı, 3,3k/10k bölücüden |
-| Alıcı analog | GPIO 34 | LM358 yükselteç çıkışı (SNR ölçümü; ADC1) |
+| LED sürücü | GPIO 25 | 1 kΩ → 2N2222 tabanı; LED + 2×220 Ω paralel (≈110 Ω), 5 V hattan |
+| Alıcı dijital | GPIO 26 | LM358 karşılaştırıcı çıkışı, 1k üst / 4,7k alt bölücüden |
+| Alıcı analog | GPIO 34 | LM358 yükselteç çıkışı (SNR ölçümü; ADC1), 10 kΩ seri dirençle |
+| Karşılaştırıcı eşiği | GPIO 35 | Eşik bölücüsünün orta noktası, 10 kΩ seri dirençle (yalnız ölçüm; ADC1) |
 
 Karşılaştırıcı çıkışı ışık varken DÜŞÜK oluyorsa `config.h` içinde `RX_INVERTED 1` yapın.
+
+### Kurulan devre (prototip, 2026-11-28)
+
+- **Alıcı 1. aşama (transempedans):** BPW34 sıfır öngerilimli — katot LM358 pin 2'ye, anot GND'ye; pin 3 GND;
+  Rf = 10 kΩ (geçici, 100 kΩ / 1 MΩ ile değiştirilecek). Çıkış (pin 1) → 10 kΩ → GPIO 34.
+- **Alıcı 2. aşama (karşılaştırıcı):** pin 5 ← 1. aşama çıkışı; pin 6 ← sabit eşik 10k (3,3 V'tan) / 3,3k (GND'ye)
+  ≈ 1,16 V (trimpot yerine). Pin 7 → 1k / 4,7k bölücü → GPIO 26 (LM358 VOH ≈ 3,2 V'u ESP32 VIH 2,48 V'un üstünde tutar).
+- **Ölçüm (LED fotodiyota yakın, 10 kΩ Rf):** `f 5000` (10 kçip/s) → 10000 kenar/s, düşük darbe ort. 110 µs
+  (86–132), yüksek ort. 89 µs (86–121). ≈ ±10 µs görev oranı bozulması; Manchester eşikleri (150 / 250 µs) için yeterli.
 
 ## Protokol notları
 
