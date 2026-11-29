@@ -1,0 +1,3 @@
+zaman,deney,yon,deneme,tekrar,hiz_cip_s,fec,boyut_B,gonderilen,saglam,crc_hatali,uzunluk_hatali,baslik_hatali,kayip,PER,karsilastirilan_bit,bit_hatasi,fec_duzeltme,BER,BER_ust_sinir_95,sure_ms,goodput_bit_s
+2026-11-29T20:38:21,ber,AB,ilk,1,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34680,4429
+2026-11-29T20:39:00,ber,BA,ilk,1,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34680,4429

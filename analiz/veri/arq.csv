@@ -1,0 +1,7 @@
+zaman,deney,yon,kosul,tekrar,protokol,pencere,boyut_B,hiz_cip_s,fec,yapay_kayip_yuzde,gonderilen,onaylanan,basarisiz,yeniden_gonderim,sure_ms,goodput_bit_s,rtt_ort_ms,rtt_medyan_ms,rtt_p95_ms
+2026-11-29T20:45:01,arq,AB,temas,1,Stop-and-Wait,1,64,10000,0,0,100,100,0,0,12865,3979,128.33,128.29,128.4
+2026-11-29T20:45:16,arq,AB,temas,1,Go-Back-N,4,64,10000,0,0,100,100,0,0,11573,4424,128.31,128.31,128.42
+2026-11-29T20:45:30,arq,AB,temas,1,Selective Repeat,4,64,10000,0,0,100,100,0,0,11573,4424,128.28,128.28,128.39
+2026-11-29T20:45:41,arq,AB,temas,1,Stop-and-Wait,1,16,10000,0,0,100,100,0,0,5161,2480,51.45,51.44,51.55
+2026-11-29T20:45:48,arq,AB,temas,1,Go-Back-N,4,16,10000,0,0,100,100,0,0,3883,3296,51.5,51.49,51.6
+2026-11-29T20:45:54,arq,AB,temas,1,Selective Repeat,4,16,10000,0,0,100,100,0,0,3883,3296,51.56,51.58,51.69

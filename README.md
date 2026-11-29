@@ -58,6 +58,23 @@ Karşılaştırıcı çıkışı ışık varken DÜŞÜK oluyorsa `config.h` iç
 - **Ölçüm (LED fotodiyota yakın, 10 kΩ Rf):** `f 5000` (10 kçip/s) → 10000 kenar/s, düşük darbe ort. 110 µs
   (86–132), yüksek ort. 89 µs (86–121). ≈ ±10 µs görev oranı bozulması; Manchester eşikleri (150 / 250 µs) için yeterli.
 
+## Deney yürütücüsü (Python)
+
+İki kart aynı bilgisayara bağlıyken (varsayılan A = COM3, B = COM4; Arduino Seri Monitörü kapalı olmalı),
+`host` klasöründen:
+
+```
+python deney.py hizala                                    # iki yönde ışık seviyesi / Q faktörü
+python deney.py ber --adet 1000 --boyut 64 --etiket "mesafe=50cm;isik=oda"   # T1, T2, T7
+python deney.py hiz --hizlar 2000,5000,10000,20000,30000,40000              # T3
+python deney.py fec --boyutlar 16,64                                         # T5
+python deney.py arq --protokoller sw,gbn,sr --boyut 64 --adet 200            # T6
+```
+
+`--yon BA` ters yönü ölçer, `--tekrar N` ölçümü tekrarlar. Sonuçlar `analiz/veri/*.csv` dosyalarına eklenir;
+`--etiket` içindeki her `anahtar=değer` ayrı bir sütun olur. BER, yükün PRBS-15 ile doldurulup alıcıda bit bit
+karşılaştırılmasıyla ölçülür (CRC'si bozuk çerçeveler dahil); hata yoksa %95 güvenli üst sınır 3/N yazılır.
+
 ## Protokol notları
 
 - **Çerçeve:** `AA AA | 7E | tür | sıra | uzunluk | yük (≤64 B) | CRC-16`, MSB önce. CRC tür+sıra+uzunluk+yük üzerinden.

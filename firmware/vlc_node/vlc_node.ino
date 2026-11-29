@@ -25,6 +25,13 @@
 //   /isik 1|0          -> LED surekli yanik/sonuk (hizalama icin)
 //   /olc               -> D26 gerilimini olc (tani; kart yeniden baslar)
 //   /selftest          -> protokol oz-testi
+//
+// Olcum komutlari (Python test yurutucusu icin; '@' ile baslayan satirlar makine tarafindan okunur):
+//   /log 0|1           -> her onayda "@ACK,sira,deneme,rtt_us" ve test sonunda "@TEST,..." satiri
+//   /ber tx <adet> <boyut> -> PRBS-15 yuklu <adet> cerceveyi onaysiz, arka arkaya gonder ("@BERTX,...")
+//   /ber rx <boyut>    -> BER sayaclarini sifirla; gelen cercevelerin yukunu PRBS-15 ile bit bit karsilastir
+//   /ber sonuc         -> "@BER,saglam,crc_hatali,uzunluk_hatali,baslik_hatali,bit,bit_hatasi,fec_duzeltme"
+//   /adc <n>           -> yukseltec cikisini n kez ornekle: "@ADC,n,ortalama_mV,std_mV"
 
 #include "config.h"
 #include "src/frame.h"
@@ -48,6 +55,17 @@ static uint8_t windowCfg = 4;             // gbn/sr pencere boyu
 static constexpr uint8_t kMaxTries = 10;
 static constexpr uint32_t kTurnaroundMs = 20;
 static uint8_t lossPercent = 0;
+static bool logMode = false;  // '@' satirlari
+
+// BER olcumu (PRBS-15 yuk)
+static bool berRx = false;
+static uint8_t berLen = 64;
+static uint32_t berOk = 0, berBad = 0, berLenErr = 0, berHdrStart = 0, berErrBits = 0, berCorrected = 0;
+static uint64_t berBits = 0;
+static uint8_t berNextSeq = 0;  // bozuk cercevede sira alani da bozulabilir; beklenen sira yedek olarak denenir
+static uint32_t berTxRemaining = 0, berTxCount = 0, berTxStartMs = 0;
+static uint8_t berTxLen = 64, berTxSeq = 0;
+static bool berTxActive = false;
 
 static uint8_t windowSize() { return arqMode == ARQ_SW ? 1 : windowCfg; }
 static inline uint8_t seqDiff(uint8_t a, uint8_t b) { return (uint8_t)(a - b); }
@@ -64,6 +82,7 @@ struct Slot {
   bool acked, needSend, sent;
   uint8_t tries;
   uint32_t sentAtMs, firstSentAtMs, timeoutMs;
+  uint32_t firstSentAtUs;
 };
 static Slot slots[kMaxWindow];
 static uint8_t sndBase = 0, sndNext = 0;  // bekleyen cerceveler: [sndBase, sndNext)
@@ -132,6 +151,61 @@ static void resetArq() {
   txFrames = rxOk = rxBadCrc = rxBadHeader = 0;
 }
 
+// ================================================================ BER olcumu
+// PRBS-15 (x^15 + x^14 + 1); her cercevenin baslangic durumu sira numarasindan turetilir.
+static void prbsFill(uint8_t seq, uint8_t* out, uint8_t len) {
+  uint16_t st = (uint16_t)(((seq + 1u) * 0x2F1u) & 0x7FFF);
+  for (uint8_t i = 0; i < len; i++) {
+    uint8_t b = 0;
+    for (int k = 0; k < 8; k++) {
+      uint8_t bit = ((st >> 14) ^ (st >> 13)) & 1;
+      st = (uint16_t)(((st << 1) | bit) & 0x7FFF);
+      b = (uint8_t)((b << 1) | bit);
+    }
+    out[i] = b;
+  }
+}
+
+static uint32_t prbsErrors(uint8_t seq, const uint8_t* data, uint8_t len) {
+  uint8_t ref[vlc::kMaxPayload];
+  prbsFill(seq, ref, len);
+  uint32_t e = 0;
+  for (uint8_t i = 0; i < len; i++) e += __builtin_popcount((unsigned)(ref[i] ^ data[i]));
+  return e;
+}
+
+static void berAccount(const vlc::FrameReceiver& f, bool crcOk) {
+  if (crcOk) berOk++; else berBad++;
+  if (f.length() != berLen) {
+    berLenErr++;
+    return;
+  }
+  uint32_t e = prbsErrors(f.seq(), f.payload(), berLen);
+  if (!crcOk && f.seq() != berNextSeq) {  // sira alani bozulmus olabilir
+    uint32_t e2 = prbsErrors(berNextSeq, f.payload(), berLen);
+    if (e2 < e) e = e2;
+  }
+  berErrBits += e;
+  berBits += (uint64_t)berLen * 8;
+  berCorrected += f.corrected();
+  berNextSeq = (uint8_t)((crcOk ? f.seq() : berNextSeq) + 1);
+}
+
+static void serviceBerTx() {
+  if (!berTxActive || vlc::phy::txBusy()) return;
+  if (!berTxRemaining) {
+    berTxActive = false;
+    Serial.printf("@BERTX,%u,%u,%u\n", (unsigned)berTxCount, berTxLen, (unsigned)(millis() - berTxStartMs));
+    return;
+  }
+  uint8_t buf[vlc::kMaxPayload];
+  prbsFill(berTxSeq, buf, berTxLen);
+  if (sendFrame(vlc::kTypeData, berTxSeq, buf, berTxLen)) {
+    berTxSeq++;
+    berTxRemaining--;
+  }
+}
+
 // ================================================================ Gonderici mantigi
 static void transmitSlot(uint8_t seq) {
   Slot& s = slotOf(seq);
@@ -141,7 +215,10 @@ static void transmitSlot(uint8_t seq) {
   s.sent = true;
   s.tries++;
   s.sentAtMs = millis();
-  if (s.tries == 1) s.firstSentAtMs = s.sentAtMs;
+  if (s.tries == 1) {
+    s.firstSentAtMs = s.sentAtMs;
+    s.firstSentAtUs = micros();
+  }
   s.timeoutMs = air + 2 * ackAirtimeMs() + kTurnaroundMs;
   if (s.tries > 1) {
     arqRetrans++;
@@ -160,6 +237,7 @@ static void frameDone(uint8_t seq, bool ok) {
     uint32_t rtt = millis() - s.firstSentAtMs;
     arqDelivered++;
     arqRttSumMs += rtt;
+    if (logMode) Serial.printf("@ACK,%u,%u,%u\n", seq, s.tries, (unsigned)(micros() - s.firstSentAtUs));
     if (!quiet) Serial.printf("   + ONAY #%u (%u deneme, %u ms)\n", seq, s.tries, (unsigned)rtt);
   } else {
     arqFailed++;
@@ -237,6 +315,12 @@ static void finishTestIfDone() {
   Serial.printf("   %u/%u cerceve onaylandi, %u basarisiz, %u yeniden gonderim\n", (unsigned)ok, (unsigned)testCount,
                 (unsigned)(arqFailed - testFailedStart), (unsigned)(arqRetrans - testRetransStart));
   Serial.printf("   sure %u ms, faydali veri hizi %u bit/s\n", (unsigned)ms, (unsigned)(ms ? bits * 1000 / ms : 0));
+  if (logMode) {
+    Serial.printf("@TEST,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", kModeNames[arqMode], windowSize(), testLen,
+                  (unsigned)vlc::phy::chipRate(), fec ? 1 : 0, lossPercent, (unsigned)testCount, (unsigned)ok,
+                  (unsigned)(arqFailed - testFailedStart), (unsigned)(arqRetrans - testRetransStart), (unsigned)ms,
+                  (unsigned)(ms ? bits * 1000 / ms : 0));
+  }
 }
 
 // Gonderici bosken bir sonraki isi secer: once ACK, sonra tekrar, sonra yeni cerceve.
@@ -250,6 +334,11 @@ static void serviceTx() {
       ackHead = (ackHead + 1) % kAckQueueLen;
       ackCount--;
     }
+    return;
+  }
+
+  if (berTxActive) {
+    serviceBerTx();
     return;
   }
 
@@ -467,6 +556,53 @@ static void handleCommand(const String& cmd) {
     int pct = cmd.substring(7).toInt();
     lossPercent = (uint8_t)constrain(pct, 0, 100);
     Serial.printf("Yapay kayip: alinan cercevelerin %%%u'i atilacak\n", (unsigned)lossPercent);
+  } else if (cmd.startsWith("/log ")) {
+    logMode = cmd.substring(5).toInt() != 0;
+    Serial.printf("Makine kaydi (@ satirlari) %s\n", logMode ? "acik" : "kapali");
+  } else if (cmd.startsWith("/ber tx ")) {
+    String args = cmd.substring(8);
+    args.trim();
+    int sp = args.indexOf(' ');
+    int n = args.toInt();
+    int len = sp > 0 ? args.substring(sp + 1).toInt() : 64;
+    if (n < 1 || len < 1 || len > vlc::kMaxPayload || berTxActive) {
+      Serial.printf("Kullanim: /ber tx <adet> <boyut 1..%u>\n", vlc::kMaxPayload);
+      return;
+    }
+    berTxCount = berTxRemaining = (uint32_t)n;
+    berTxLen = (uint8_t)len;
+    berTxSeq = 0;
+    berTxStartMs = millis();
+    berTxActive = true;
+  } else if (cmd.startsWith("/ber rx ")) {
+    int len = cmd.substring(8).toInt();
+    if (len < 1 || len > vlc::kMaxPayload) {
+      Serial.printf("Kullanim: /ber rx <boyut 1..%u>\n", vlc::kMaxPayload);
+      return;
+    }
+    berLen = (uint8_t)len;
+    berOk = berBad = berLenErr = berErrBits = berCorrected = 0;
+    berBits = 0;
+    berNextSeq = 0;
+    berHdrStart = rxBadHeader;
+    berRx = true;
+    Serial.printf("BER alimi basladi (%u B yuk)\n", berLen);
+  } else if (cmd == "/ber sonuc") {
+    Serial.printf("@BER,%u,%u,%u,%u,%llu,%u,%u\n", (unsigned)berOk, (unsigned)berBad, (unsigned)berLenErr,
+                  (unsigned)(rxBadHeader - berHdrStart), (unsigned long long)berBits, (unsigned)berErrBits,
+                  (unsigned)berCorrected);
+    berRx = false;
+  } else if (cmd.startsWith("/adc ")) {
+    int n = constrain(cmd.substring(5).toInt(), 10, 5000);
+    double sum = 0, sq = 0;
+    for (int i = 0; i < n; i++) {
+      double v = analogReadMilliVolts(PIN_RX_ANALOG);
+      sum += v;
+      sq += v * v;
+    }
+    double mean = sum / n;
+    double var = sq / n - mean * mean;
+    Serial.printf("@ADC,%d,%.1f,%.2f\n", n, mean, var > 0 ? sqrt(var) : 0.0);
   } else if (cmd.startsWith("/sessiz ")) {
     quiet = cmd.substring(8).toInt() != 0;
     Serial.printf("Sessiz mod %s\n", quiet ? "acik" : "kapali");
@@ -514,6 +650,10 @@ static void pollReceiver() {
         continue;  // kanalda kaybolmus gibi: islenmez, onaylanmaz
       }
       const vlc::FrameReceiver& f = rx.frame();
+      if (berRx && f.type() == vlc::kTypeData) {
+        berAccount(f, true);
+        continue;
+      }
       if (f.type() == vlc::kTypeAck) {
         if (arqMode != ARQ_NONE) onAck(f.seq());
       } else if (f.type() == vlc::kTypeData) {
@@ -521,6 +661,10 @@ static void pollReceiver() {
       }
     } else if (r == vlc::RX_BAD_CRC) {
       rxBadCrc++;
+      if (berRx) {
+        berAccount(rx.frame(), false);
+        continue;
+      }
       if (!quiet) Serial.println("<- CRC HATASI (cerceve bozuk geldi)");
     } else if (r == vlc::RX_BAD_HEADER) {
       rxBadHeader++;

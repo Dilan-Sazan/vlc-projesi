@@ -1,0 +1,7 @@
+zaman,deney,yon,kosul,isik,tekrar,hiz_cip_s,fec,boyut_B,gonderilen,saglam,crc_hatali,uzunluk_hatali,baslik_hatali,kayip,PER,karsilastirilan_bit,bit_hatasi,fec_duzeltme,BER,BER_ust_sinir_95,sure_ms,goodput_bit_s
+2026-11-29T20:42:03,hiz,AB,temas,oda,1,2000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,173100,887
+2026-11-29T20:43:15,hiz,AB,temas,oda,1,5000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,69300,2216
+2026-11-29T20:43:51,hiz,AB,temas,oda,1,10000,0,64,300,300,0,0,0,0,0.0,153600,0,0,0.000e+00,1.953e-05,34680,4429
+2026-11-29T20:44:11,hiz,AB,temas,oda,1,20000,0,64,300,299,0,0,0,1,0.00333,153088,0,0,0.000e+00,1.960e-05,17382,8807
+2026-11-29T20:44:25,hiz,AB,temas,oda,1,30000,0,64,300,3,0,0,21,297,0.99,1536,0,0,0.000e+00,1.953e-03,11603,132
+2026-11-29T20:44:35,hiz,AB,temas,oda,1,40000,0,64,300,0,0,0,0,300,1.0,0,0,0,nan,,8737,0
