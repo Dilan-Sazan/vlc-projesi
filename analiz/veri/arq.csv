@@ -1,7 +1,11 @@
-zaman,deney,yon,kosul,tekrar,protokol,pencere,boyut_B,hiz_cip_s,fec,yapay_kayip_yuzde,gonderilen,onaylanan,basarisiz,yeniden_gonderim,sure_ms,goodput_bit_s,rtt_ort_ms,rtt_medyan_ms,rtt_p95_ms
-2026-11-29T20:45:01,arq,AB,temas,1,Stop-and-Wait,1,64,10000,0,0,100,100,0,0,12865,3979,128.33,128.29,128.4
-2026-11-29T20:45:16,arq,AB,temas,1,Go-Back-N,4,64,10000,0,0,100,100,0,0,11573,4424,128.31,128.31,128.42
-2026-11-29T20:45:30,arq,AB,temas,1,Selective Repeat,4,64,10000,0,0,100,100,0,0,11573,4424,128.28,128.28,128.39
-2026-11-29T20:45:41,arq,AB,temas,1,Stop-and-Wait,1,16,10000,0,0,100,100,0,0,5161,2480,51.45,51.44,51.55
-2026-11-29T20:45:48,arq,AB,temas,1,Go-Back-N,4,16,10000,0,0,100,100,0,0,3883,3296,51.5,51.49,51.6
-2026-11-29T20:45:54,arq,AB,temas,1,Selective Repeat,4,16,10000,0,0,100,100,0,0,3883,3296,51.56,51.58,51.69
+zaman,deney,yon,kosul,tekrar,protokol,pencere,boyut_B,hiz_cip_s,fec,yapay_kayip_yuzde,gonderilen,onaylanan,basarisiz,yeniden_gonderim,sure_ms,goodput_bit_s,rtt_ort_ms,rtt_medyan_ms,rtt_p95_ms,modulasyon
+2026-11-29T20:45:01,arq,AB,temas,1,Stop-and-Wait,1,64,10000,0,0,100,100,0,0,12865,3979,128.33,128.29,128.4,
+2026-11-29T20:45:16,arq,AB,temas,1,Go-Back-N,4,64,10000,0,0,100,100,0,0,11573,4424,128.31,128.31,128.42,
+2026-11-29T20:45:30,arq,AB,temas,1,Selective Repeat,4,64,10000,0,0,100,100,0,0,11573,4424,128.28,128.28,128.39,
+2026-11-29T20:45:41,arq,AB,temas,1,Stop-and-Wait,1,16,10000,0,0,100,100,0,0,5161,2480,51.45,51.44,51.55,
+2026-11-29T20:45:48,arq,AB,temas,1,Go-Back-N,4,16,10000,0,0,100,100,0,0,3883,3296,51.5,51.49,51.6,
+2026-11-29T20:45:54,arq,AB,temas,1,Selective Repeat,4,16,10000,0,0,100,100,0,0,3883,3296,51.56,51.58,51.69,
+2026-11-29T21:10:00,arq,AB,temas,1,Stop-and-Wait,1,64,10000,0,0,100,100,0,0,6468,7915,64.35,64.36,64.47,NRZ-OOK
+2026-11-29T21:10:09,arq,AB,temas,1,Selective Repeat,4,64,10000,0,0,100,100,0,0,5807,8816,64.28,64.28,64.39,NRZ-OOK
+2026-11-29T21:10:29,arq,AB,temas,1,Stop-and-Wait,1,64,10000,0,0,100,100,0,0,12859,3981,127.91,127.93,128.13,4-PPM
+2026-11-29T21:10:44,arq,AB,temas,1,Selective Repeat,4,64,10000,0,0,100,100,0,0,11603,4412,127.96,127.95,128.24,4-PPM

@@ -30,19 +30,22 @@ void check(Print& out, bool ok, const char* name) {
   if (!ok) failures++;
 }
 
-// Cerceve bitlerini cip/darbe dizisine cevirip alici zincirine besler (yazilimsal geri dongu).
-RxResult loopback(VlcRx& rx, const uint8_t* bits, size_t nbits, uint32_t tcUs) {
+// Cerceve bitlerini slot/darbe dizisine cevirip alici zincirine besler (yazilimsal geri dongu).
+// skewUs: karsilastirici asimetrisi benzetimi (yuksek darbeler bu kadar kisa, dusukler uzun).
+RxResult loopback(VlcRx& rx, const uint8_t* bits, size_t nbits, uint32_t tcUs, int32_t skewUs = 0) {
   RxResult last = rx.onPulse(0, 50000);  // bosta hat
-  size_t nchips = chipCount(nbits);
-  uint8_t level = chipAt(bits, nbits, 0);
+  Mod m = rx.mod();
+  size_t nchips = slotCount(m, nbits);
+  uint8_t level = slotAt(m, bits, nbits, 0);
   uint32_t run = 0;
   for (size_t i = 0; i <= nchips; i++) {
-    uint8_t c = (i < nchips) ? chipAt(bits, nbits, i) : (uint8_t)!level;
+    uint8_t c = (i < nchips) ? slotAt(m, bits, nbits, i) : (uint8_t)!level;
     if (c == level) {
       run++;
       continue;
     }
-    RxResult r = rx.onPulse(level, run * tcUs);
+    int32_t d = (int32_t)(run * tcUs) + (level ? -skewUs : skewUs);
+    RxResult r = rx.onPulse(level, (uint32_t)d);
     if (r != RX_NONE) last = r;
     level = c;
     run = 1;
@@ -92,6 +95,35 @@ int runSelfTest(Print& out) {
     }
   }
   check(out, lbOk, "Yazilimsal geri dongu (2/10/40 kcip/s, FEC kapali/acik)");
+
+  bool modOk = true;
+  for (Mod m : {MOD_OOK, MOD_PPM4, MOD_MANCHESTER}) {
+    // Manchester alicisi asimetri telafisi yapmaz; OOK/PPM %35'e kadar dayanmali
+    const int32_t skewPct = m == MOD_MANCHESTER ? 10 : 35;
+    for (uint32_t tc : {500u, 100u, 50u}) {  // 2, 10, 20 kslot/s
+      for (int fec = 0; fec < 2; fec++) {
+        for (uint8_t seq : {0, 9, 200}) {  // 0: uzun sifir dizileri (seq ve tur alanlari)
+          VlcRx rx(fec, m);
+          nb = buildFrameBits(kTypeData, seq, payload, 64, fec, bits);
+          RxResult r = loopback(rx, bits, nb, tc, (int32_t)tc * skewPct / 100);
+          if (r != RX_FRAME_OK || rx.frame().seq() != seq || memcmp(rx.frame().payload(), payload, 64) != 0) {
+            modOk = false;
+            out.printf("    mod %d, Tc %u us, fec %d, seq %u (DATA): sonuc %d, senkron kaybi %u, ihlal %u\n", (int)m,
+                       (unsigned)tc, fec, seq, (int)r, (unsigned)rx.syncLosses, (unsigned)rx.violations);
+          }
+          VlcRx rxa(fec, m);  // ACK cercevesi (bos yuk)
+          nb = buildFrameBits(kTypeAck, seq, nullptr, 0, fec, bits);
+          r = loopback(rxa, bits, nb, tc, (int32_t)tc * skewPct / 100);
+          if (r != RX_FRAME_OK || rxa.frame().seq() != seq) {
+            modOk = false;
+            out.printf("    mod %d, Tc %u us, fec %d, seq %u (ACK): sonuc %d, senkron kaybi %u, ihlal %u\n", (int)m,
+                       (unsigned)tc, fec, seq, (int)r, (unsigned)rxa.syncLosses, (unsigned)rxa.violations);
+          }
+        }
+      }
+    }
+  }
+  check(out, modOk, "OOK / 4-PPM (%35 darbe asimetrisi) ve Manchester (%10) geri dongu, DATA ve ACK");
 
   {
     VlcRx rx(false);

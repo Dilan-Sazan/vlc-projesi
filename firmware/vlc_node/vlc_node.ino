@@ -20,6 +20,7 @@
 //   /sessiz 0|1        -> cerceve basina satirlari kapat (olcumde seri port yukunu azaltir)
 //   /sifirla           -> sira numaralarini ve sayaclari sifirla (iki kartta da yapin)
 //   /stat, /info       -> sayaclar / ayarlar
+//   /mod man|ook|ppm   -> modulasyon: Manchester / NRZ-OOK / 4-PPM (iki kartta da ayni olmali)
 //   /fec 0|1           -> Hamming(7,4) FEC (iki kartta da ayni olmali)
 //   /hiz <cip/s>       -> verici cip hizi (alici hizi onsozden kendisi bulur)
 //   /isik 1|0          -> LED surekli yanik/sonuk (hizalama icin)
@@ -42,6 +43,8 @@
 static String line;
 static vlc::VlcRx rx;
 static bool fec = false;
+static vlc::Mod mod = vlc::MOD_MANCHESTER;
+static const char* const kModNames[] = {"Manchester", "NRZ-OOK", "4-PPM"};
 static bool quiet = false;
 static uint8_t frameBits[vlc::kMaxFrameBytes];
 static uint32_t txFrames = 0, rxOk = 0, rxBadCrc = 0, rxBadHeader = 0;
@@ -113,7 +116,7 @@ static int ackHead = 0, ackCount = 0;
 
 // ================================================================ Yardimcilar
 static uint32_t airtimeMs(size_t nbits) {
-  return (uint32_t)((vlc::chipCount(nbits) * 1000ull) / vlc::phy::chipRate()) + 1;
+  return (uint32_t)((vlc::slotCount(mod, nbits) * 1000ull) / vlc::phy::chipRate()) + 1;
 }
 
 static uint32_t ackAirtimeMs() {
@@ -123,7 +126,7 @@ static uint32_t ackAirtimeMs() {
 // Ham cerceve gonderimi (gonderici bos olmali); donus: havada kalma suresi (ms), hata halinde 0.
 static uint32_t sendFrame(uint8_t type, uint8_t seq, const uint8_t* payload, uint8_t len) {
   size_t nbits = vlc::buildFrameBits(type, seq, payload, len, fec, frameBits);
-  if (!nbits || !vlc::phy::sendBits(frameBits, nbits)) return 0;
+  if (!nbits || !vlc::phy::sendBits(frameBits, nbits, mod)) return 0;
   txFrames++;
   return airtimeMs(nbits);
 }
@@ -316,10 +319,10 @@ static void finishTestIfDone() {
                 (unsigned)(arqFailed - testFailedStart), (unsigned)(arqRetrans - testRetransStart));
   Serial.printf("   sure %u ms, faydali veri hizi %u bit/s\n", (unsigned)ms, (unsigned)(ms ? bits * 1000 / ms : 0));
   if (logMode) {
-    Serial.printf("@TEST,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", kModeNames[arqMode], windowSize(), testLen,
+    Serial.printf("@TEST,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%s\n", kModeNames[arqMode], windowSize(), testLen,
                   (unsigned)vlc::phy::chipRate(), fec ? 1 : 0, lossPercent, (unsigned)testCount, (unsigned)ok,
                   (unsigned)(arqFailed - testFailedStart), (unsigned)(arqRetrans - testRetransStart), (unsigned)ms,
-                  (unsigned)(ms ? bits * 1000 / ms : 0));
+                  (unsigned)(ms ? bits * 1000 / ms : 0), kModNames[mod]);
   }
 }
 
@@ -396,7 +399,7 @@ static void onAck(uint8_t a) {
 static void deliver(uint8_t seq, const uint8_t* data, uint8_t len) {
   rxDelivered++;
   if (quiet) return;
-  Serial.printf("<- ALINDI #%u (%u B, cip %u us", seq, len, (unsigned)rx.sync().chipUs());
+  Serial.printf("<- ALINDI #%u (%u B, cip %u us", seq, len, (unsigned)rx.chipUs());
   if (fec) Serial.printf(", %u duzeltme", rx.frame().corrected());
   Serial.print("): ");
   Serial.write(data, len);
@@ -472,9 +475,9 @@ static void onData(const vlc::FrameReceiver& f) {
 static void printInfo() {
   Serial.println("== VLC dugumu ==");
   Serial.printf("LED pini: %d, alici dijital: %d, alici analog: %d\n", PIN_LED_TX, PIN_RX_DIGITAL, PIN_RX_ANALOG);
-  Serial.printf("Cip hizi: %u cip/s, FEC: %s, ARQ: %s (pencere %u), en buyuk yuk: %d B\n",
-                (unsigned)vlc::phy::chipRate(), fec ? "acik" : "kapali", kModeNames[arqMode], windowSize(),
-                vlc::kMaxPayload);
+  Serial.printf("Cip hizi: %u cip/s, modulasyon: %s, FEC: %s, ARQ: %s (pencere %u), en buyuk yuk: %d B\n",
+                (unsigned)vlc::phy::chipRate(), kModNames[mod], fec ? "acik" : "kapali", kModeNames[arqMode],
+                windowSize(), vlc::kMaxPayload);
 }
 
 static void printStats() {
@@ -621,6 +624,22 @@ static void handleCommand(const String& cmd) {
     Serial.flush();
     delay(100);
     ESP.restart();
+  } else if (cmd.startsWith("/mod ")) {
+    String m = cmd.substring(5);
+    m.trim();
+    if (vlc::phy::txBusy()) return;
+    if (m == "man" || m == "manchester") {
+      mod = vlc::MOD_MANCHESTER;
+    } else if (m == "ook") {
+      mod = vlc::MOD_OOK;
+    } else if (m == "ppm") {
+      mod = vlc::MOD_PPM4;
+    } else {
+      Serial.println("Kullanim: /mod man|ook|ppm");
+      return;
+    }
+    rx.setMod(mod);
+    Serial.printf("Modulasyon: %s (karsi kartta da ayni secilmeli)\n", kModNames[mod]);
   } else if (cmd.startsWith("/fec ")) {
     fec = cmd.substring(5).toInt() != 0;
     rx.setFec(fec);
@@ -634,7 +653,7 @@ static void handleCommand(const String& cmd) {
     }
   } else {
     Serial.println("Komutlar: <metin>, /arq sw|gbn|sr|yok, /pencere <n>, /test <adet> [boyut], /kayip <yuzde>, "
-                   "/sessiz 0|1, /sifirla, /stat, /info, /fec 0|1, /hiz <cip/s>, /isik 1|0, /olc, /selftest");
+                   "/sessiz 0|1, /sifirla, /stat, /info, /mod man|ook|ppm, /fec 0|1, /hiz <cip/s>, /isik 1|0, /olc, /selftest");
   }
 }
 

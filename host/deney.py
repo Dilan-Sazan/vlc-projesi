@@ -4,11 +4,13 @@ Ornekler (host klasorunden):
   python deney.py hizala                         # iki yonde isik seviyesi ve Q faktoru
   python deney.py ber --adet 1000 --boyut 64 --etiket mesafe=10cm
   python deney.py hiz --hizlar 2000,5000,10000,20000,30000,40000   (T3)
+  python deney.py mod --etiket isik=oda                            (T4: man, ook, ppm)
   python deney.py fec --boyutlar 16,64 --etiket mesafe=10cm        (T5)
   python deney.py arq --protokoller sw,gbn,sr --boyut 64 --adet 200 (T6)
 
 Ortak secenekler: --a COM3 --b COM4 (A ve B portlari), --yon AB|BA (veriyi gonderen -> alan),
---etiket "anahtar=deger;..." (mesafe, isik, aci gibi olcum kosullari; CSV'ye ayri sutunlar olarak yazilir).
+--etiket "anahtar=deger;..." (mesafe, isik, aci gibi olcum kosullari; CSV'ye ayri sutunlar olarak yazilir),
+--mod man|ook|ppm (modulasyon; ber, hiz, fec, arq icin).
 Sonuclar ../analiz/veri/<deney>.csv dosyalarina eklenir.
 """
 
@@ -77,11 +79,15 @@ def dugumler(args) -> tuple[Dugum, Dugum]:
     return (a, b) if args.yon == "AB" else (b, a)
 
 
-def hazirla(*ds: Dugum, fec: int = 0) -> None:
+MOD_ADLARI = {"man": "Manchester", "ook": "NRZ-OOK", "ppm": "4-PPM"}
+
+
+def hazirla(*ds: Dugum, fec: int = 0, mod: str = "man") -> None:
     for d in ds:
         d.komut("/sessiz 1")
         d.komut("/kayip 0")
         d.komut(f"/fec {fec}")
+        d.komut(f"/mod {mod}")
         d.satirlar(0.1)
 
 
@@ -98,8 +104,8 @@ def olc_snr(gonderen: Dugum, alan: Dugum, n: int = 400) -> dict:
             "ber_Q_kestirim": f"{q_ber(q):.3e}" if math.isfinite(q) else "0"}
 
 
-def olc_ber(gonderen: Dugum, alan: Dugum, adet: int, boyut: int, hiz: int, fec: int) -> dict:
-    hazirla(gonderen, alan, fec=fec)
+def olc_ber(gonderen: Dugum, alan: Dugum, adet: int, boyut: int, hiz: int, fec: int, mod: str = "man") -> dict:
+    hazirla(gonderen, alan, fec=fec, mod=mod)
     gonderen.komut(f"/hiz {hiz}")
     alan.komut(f"/ber rx {boyut}")
     alan.satirlar(0.1)
@@ -117,7 +123,7 @@ def olc_ber(gonderen: Dugum, alan: Dugum, adet: int, boyut: int, hiz: int, fec: 
     kayip = max(0, adet - alinan)
     ber = hata / bit if bit else float("nan")
     return {
-        "hiz_cip_s": hiz, "fec": fec, "boyut_B": boyut, "gonderilen": adet,
+        "modulasyon": MOD_ADLARI[mod], "hiz_cip_s": hiz, "fec": fec, "boyut_B": boyut, "gonderilen": adet,
         "saglam": ok, "crc_hatali": bozuk, "uzunluk_hatali": uzunluk, "baslik_hatali": baslik, "kayip": kayip,
         "PER": round((adet - ok) / adet, 5),
         "karsilastirilan_bit": bit, "bit_hatasi": hata, "fec_duzeltme": duzeltme,
@@ -129,8 +135,8 @@ def olc_ber(gonderen: Dugum, alan: Dugum, adet: int, boyut: int, hiz: int, fec: 
 
 
 def olc_arq(gonderen: Dugum, alan: Dugum, protokol: str, adet: int, boyut: int, pencere: int, kayip: int,
-            fec: int, hiz: int) -> tuple[dict, list[int]]:
-    hazirla(gonderen, alan, fec=fec)
+            fec: int, hiz: int, mod: str = "man") -> tuple[dict, list[int]]:
+    hazirla(gonderen, alan, fec=fec, mod=mod)
     for d in (gonderen, alan):
         d.komut(f"/arq {protokol}")
     gonderen.komut(f"/pencere {pencere}")
@@ -146,7 +152,7 @@ def olc_arq(gonderen: Dugum, alan: Dugum, protokol: str, adet: int, boyut: int, 
     gonderen.komut("/log 0")
     alan.komut("/kayip 0")
     alanlar = m.group(1).split(",")
-    (mod, pen, uzunluk, hz, fc, kp, sayi, onay, basarisiz, tekrar, ms, goodput) = alanlar
+    (protokol_adi, pen, uzunluk, hz, fc, kp, sayi, onay, basarisiz, tekrar, ms, goodput, modulasyon) = alanlar
     rtt = [int(s.split(",")[3]) for s in ara if s.startswith("@ACK,")]
     rtt_ms = sorted(x / 1000 for x in rtt)
 
@@ -154,7 +160,7 @@ def olc_arq(gonderen: Dugum, alan: Dugum, protokol: str, adet: int, boyut: int, 
         return rtt_ms[min(len(rtt_ms) - 1, int(round(p * (len(rtt_ms) - 1))))] if rtt_ms else float("nan")
 
     ozet = {
-        "protokol": mod, "pencere": int(pen), "boyut_B": int(uzunluk), "hiz_cip_s": int(hz), "fec": int(fc),
+        "protokol": protokol_adi, "modulasyon": modulasyon, "pencere": int(pen), "boyut_B": int(uzunluk), "hiz_cip_s": int(hz), "fec": int(fc),
         "yapay_kayip_yuzde": int(kp), "gonderilen": int(sayi), "onaylanan": int(onay), "basarisiz": int(basarisiz),
         "yeniden_gonderim": int(tekrar), "sure_ms": int(ms), "goodput_bit_s": int(goodput),
         "rtt_ort_ms": round(statistics.fmean(rtt_ms), 2) if rtt_ms else "",
@@ -185,7 +191,7 @@ def k_ber(args) -> None:
     g, al = dugumler(args)
     try:
         for i in range(args.tekrar):
-            s = olc_ber(g, al, args.adet, args.boyut, args.hiz, args.fec)
+            s = olc_ber(g, al, args.adet, args.boyut, args.hiz, args.fec, args.mod)
             yol = csv_ekle("ber", {**ortak(args, "ber"), "tekrar": i + 1, **s})
             print(f"[{i + 1}/{args.tekrar}] {s['hiz_cip_s']} cip/s, {s['boyut_B']} B, FEC {s['fec']}: "
                   f"saglam {s['saglam']}/{s['gonderilen']}, PER {s['PER']}, BER {s['BER']}"
@@ -202,11 +208,30 @@ def k_hiz(args) -> None:
     try:
         for hiz in [int(x) for x in args.hizlar.split(",")]:
             for i in range(args.tekrar):
-                s = olc_ber(g, al, args.adet, args.boyut, hiz, args.fec)
+                s = olc_ber(g, al, args.adet, args.boyut, hiz, args.fec, args.mod)
                 yol = csv_ekle("hiz", {**ortak(args, "hiz"), "tekrar": i + 1, **s})
                 print(f"{hiz:>6} cip/s [{i + 1}]: saglam {s['saglam']}/{s['gonderilen']}, PER {s['PER']}, "
                       f"BER {s['BER']}, goodput {s['goodput_bit_s']} bit/s")
         g.komut("/hiz 10000")
+        for d in (g, al):
+            d.komut("/mod man")
+        print(f"-> {yol}")
+    finally:
+        g.kapat()
+        al.kapat()
+
+
+def k_mod(args) -> None:
+    g, al = dugumler(args)
+    try:
+        for mod in args.modlar.split(","):
+            for i in range(args.tekrar):
+                s = olc_ber(g, al, args.adet, args.boyut, args.hiz, args.fec, mod)
+                yol = csv_ekle("mod", {**ortak(args, "mod"), "tekrar": i + 1, **s})
+                print(f"{s['modulasyon']:<10} [{i + 1}]: saglam {s['saglam']}/{s['gonderilen']}, PER {s['PER']}, "
+                      f"BER {s['BER']}, goodput {s['goodput_bit_s']} bit/s")
+        for d in (g, al):
+            d.komut("/mod man")
         print(f"-> {yol}")
     finally:
         g.kapat()
@@ -219,13 +244,14 @@ def k_fec(args) -> None:
         for boyut in [int(x) for x in args.boyutlar.split(",")]:
             for fec in (0, 1):
                 for i in range(args.tekrar):
-                    s = olc_ber(g, al, args.adet, boyut, args.hiz, fec)
+                    s = olc_ber(g, al, args.adet, boyut, args.hiz, fec, args.mod)
                     yol = csv_ekle("fec", {**ortak(args, "fec"), "tekrar": i + 1, **s})
                     print(f"{boyut:>2} B, FEC {fec} [{i + 1}]: saglam {s['saglam']}/{s['gonderilen']}, "
                           f"PER {s['PER']}, BER {s['BER']}, duzeltme {s['fec_duzeltme']}, "
                           f"goodput {s['goodput_bit_s']} bit/s")
         for d in (g, al):
             d.komut("/fec 0")
+            d.komut("/mod man")
         print(f"-> {yol}")
     finally:
         g.kapat()
@@ -238,7 +264,7 @@ def k_arq(args) -> None:
         for protokol in args.protokoller.split(","):
             for i in range(args.tekrar):
                 ozet, rtt = olc_arq(g, al, protokol, args.adet, args.boyut, args.pencere, args.kayip, args.fec,
-                                    args.hiz)
+                                    args.hiz, args.mod)
                 satir = {**ortak(args, "arq"), "tekrar": i + 1, **ozet}
                 yol = csv_ekle("arq", satir)
                 for sira, us in enumerate(rtt):
@@ -250,6 +276,7 @@ def k_arq(args) -> None:
                       f"RTT ort {ozet['rtt_ort_ms']} / medyan {ozet['rtt_medyan_ms']} / %95 {ozet['rtt_p95_ms']} ms")
         for d in (g, al):
             d.komut("/arq sw")
+            d.komut("/mod man")
             d.komut("/sessiz 0")
         print(f"-> {yol}")
     finally:
@@ -264,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     ortak_ap.add_argument("--yon", choices=["AB", "BA"], default="AB", help="veriyi gonderen -> alan")
     ortak_ap.add_argument("--etiket", default="", help='olcum kosullari, ornek: "mesafe=50cm;isik=oda;aci=0"')
     ortak_ap.add_argument("--ayrinti", action="store_true", help="kartlardan gelen tum satirlari goster")
+    ortak_ap.add_argument("--mod", choices=["man", "ook", "ppm"], default="man", help="modulasyon")
     ap = argparse.ArgumentParser(description="VLC deney yurutucusu (BIL321)")
     alt = ap.add_subparsers(dest="komut", required=True)
 
@@ -277,6 +305,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--hiz", type=int, default=10000)
         p.add_argument("--fec", type=int, choices=[0, 1], default=0)
         p.add_argument("--tekrar", type=int, default=1)
+
+    p = alt.add_parser("mod", parents=[ortak_ap], help="T4: modulasyon karsilastirmasi")
+    ber_ortak(p)
+    p.add_argument("--modlar", default="man,ook,ppm")
+    p.set_defaults(f=k_mod)
 
     p = alt.add_parser("ber", parents=[ortak_ap], help="PRBS-15 ile BER/PER olcumu (T1, T2, T7 icin --etiket ile)")
     ber_ortak(p)

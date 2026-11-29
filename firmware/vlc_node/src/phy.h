@@ -21,9 +21,10 @@ bool begin(uint8_t txPin, uint8_t rxPin, bool rxInverted, uint32_t chipRate);
 bool setChipRate(uint32_t chipRate);
 uint32_t chipRate();
 
-// nbits bitlik diziyi (MSB once paketli) Manchester ciplerine cevirip gonderir; sona bir '1'
-// durdurma cipi eklenir, sonra LED soner. Onceki gonderim bitmediyse false.
-bool sendBits(const uint8_t* bits, size_t nbits);
+// nbits bitlik diziyi (MSB once paketli) secilen modulasyonun slotlarina cevirip gonderir
+// (Manchester ve OOK'ta sona '1' durdurma slotu eklenir), sonra LED soner. Onceki gonderim bitmediyse false.
+// mod: vlc::Mod (manchester.h)
+bool sendBits(const uint8_t* bits, size_t nbits, uint8_t mod = 0);
 bool txBusy();
 
 // false: gonderim surerken alinan kenarlari yok say (kendi isigini goren duzenekler icin)

@@ -98,10 +98,11 @@ bool setChipRate(uint32_t chipRate) {
 
 uint32_t chipRate() { return rate; }
 
-bool sendBits(const uint8_t* bits, size_t nbits) {
-  size_t n = chipCount(nbits);
+bool sendBits(const uint8_t* bits, size_t nbits, uint8_t mod) {
+  Mod m = (Mod)mod;
+  size_t n = slotCount(m, nbits);
   if (txActive || n > kMaxChips) return false;
-  for (size_t i = 0; i < n; i++) txChips[i] = chipAt(bits, nbits, i);
+  for (size_t i = 0; i < n; i++) txChips[i] = slotAt(m, bits, nbits, i);
   txLen = n;
   txPos = 0;
   txActive = true;  // zamanlayici bir sonraki tikte baslar

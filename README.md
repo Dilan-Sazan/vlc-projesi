@@ -67,11 +67,12 @@ Karşılaştırıcı çıkışı ışık varken DÜŞÜK oluyorsa `config.h` iç
 python deney.py hizala                                    # iki yönde ışık seviyesi / Q faktörü
 python deney.py ber --adet 1000 --boyut 64 --etiket "mesafe=50cm;isik=oda"   # T1, T2, T7
 python deney.py hiz --hizlar 2000,5000,10000,20000,30000,40000              # T3
+python deney.py mod --etiket "isik=oda"                                     # T4 (man, ook, ppm)
 python deney.py fec --boyutlar 16,64                                         # T5
 python deney.py arq --protokoller sw,gbn,sr --boyut 64 --adet 200            # T6
 ```
 
-`--yon BA` ters yönü ölçer, `--tekrar N` ölçümü tekrarlar. Sonuçlar `analiz/veri/*.csv` dosyalarına eklenir;
+`--mod man|ook|ppm` modülasyonu seçer (kartlarda `/mod`), `--yon BA` ters yönü ölçer, `--tekrar N` ölçümü tekrarlar. Sonuçlar `analiz/veri/*.csv` dosyalarına eklenir;
 `--etiket` içindeki her `anahtar=değer` ayrı bir sütun olur. BER, yükün PRBS-15 ile doldurulup alıcıda bit bit
 karşılaştırılmasıyla ölçülür (CRC'si bozuk çerçeveler dahil); hata yoksa %95 güvenli üst sınır 3/N yazılır.
 
