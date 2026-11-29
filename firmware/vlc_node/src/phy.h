@@ -2,7 +2,8 @@
 // karsilastirici cikisindaki her kenarda biten darbenin seviyesini ve suresini kuyruga koyar.
 // Kuyruk loop() icinden popPulse() ile bosaltilip VlcRx'e verilir.
 //
-// Yari cift yonlu: gonderim surerken alinan kenarlar (kendi LED'inin yansimasi) yok sayilir.
+// Varsayilan tam cift yonlu: her LED karsi tarafin fotodiyotuna bakar, gonderim surerken de alinir.
+// setRxDuringTx(false) ile yari cift yonlu calisilir (gonderim surerken alinan kenarlar yok sayilir).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -24,6 +25,10 @@ uint32_t chipRate();
 // durdurma cipi eklenir, sonra LED soner. Onceki gonderim bitmediyse false.
 bool sendBits(const uint8_t* bits, size_t nbits);
 bool txBusy();
+
+// false: gonderim surerken alinan kenarlari yok say (kendi isigini goren duzenekler icin)
+void setRxDuringTx(bool enable);
+bool rxDuringTx();
 
 // Kuyruktan bir darbe alir: level = biten darbenin seviyesi (1 = isik), durUs = suresi.
 bool popPulse(uint8_t* level, uint32_t* durUs);

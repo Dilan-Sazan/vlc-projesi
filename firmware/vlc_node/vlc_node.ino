@@ -3,21 +3,28 @@
 // Iki karta da ayni sketch yuklenir. Seri pencereye yazilan duz metin bir DATA cercevesi
 // olarak isikla gonderilir; karsi kart cerceveyi alip CRC'yi denetler ve metni yazdirir.
 //
-// ARQ (varsayilan: Stop-and-Wait): alici her saglam DATA cercevesine ayni sira numarali bir
-// ACK ile cevap verir. Verici ACK gelene kadar bekler; zaman asiminda cerceveyi yeniden
-// gonderir (en fazla kMaxTries deneme). Alici tekrar gelen cerceveyi yazdirmaz, yine onaylar.
+// ARQ protokolleri (tek bir pencereli gonderici/alici motoru):
+//   Stop-and-Wait (sw)   : pencere 1. Her cerceve onaylanmadan sonraki gonderilmez.
+//   Go-Back-N (gbn)      : pencere N, toplu (kumulatif) ACK. Alici yalniz sirayla gelen cerceveyi
+//                          kabul eder; en eski cercevenin suresi dolunca bekleyenlerin hepsi tekrar gider.
+//   Selective Repeat (sr): pencere N, cerceve basina ACK. Alici sira disi cerceveleri tamponlar;
+//                          yalnizca suresi dolan cerceve tekrar gider.
+// ACK cercevesinin sira alani: sw/gbn'de "sirayla alinan son cerceve", sr'de "alinan cerceve".
 //
 // Seri port (115200 baud, satir sonu: Yeni Satir / NL):
-//   <metin>        -> metni gonder (en fazla 64 bayt)
-//   /info          -> ayarlari goster
-//   /stat          -> alim/gonderim sayaclari
-//   /fec 0|1       -> Hamming(7,4) FEC kapali/acik (iki kartta da ayni olmali)
-//   /hiz <cip/s>   -> verici cip hizi (alici hizi onsozden kendisi bulur)
-//   /arq sw|yok    -> Stop-and-Wait acik / ARQ'suz (tek atis) gonderim
-//   /kayip <yuzde> -> alinan cercevelerin %'sini bilerek at (ARQ denemesi icin kanal kaybi benzetimi)
-//   /isik 1|0      -> LED surekli yanik/sonuk (hizalama icin)
-//   /olc           -> D26 gerilimini olc (tani; kart yeniden baslar)
-//   /selftest      -> protokol oz-testi
+//   <metin>            -> metni gonder (en fazla 64 bayt)
+//   /arq sw|gbn|sr|yok -> ARQ protokolu (yok = onaysiz tek atis); iki kartta da ayni secilmeli
+//   /pencere <1..8>    -> gbn/sr pencere boyu (yalniz gonderende onemli)
+//   /test <n> [boyut]  -> n adet [boyut] baytlik deneme cercevesi gonder, sure ve verimi yazdir
+//   /kayip <yuzde>     -> alinan cercevelerin %'sini bilerek at (kanal kaybi benzetimi)
+//   /sessiz 0|1        -> cerceve basina satirlari kapat (olcumde seri port yukunu azaltir)
+//   /sifirla           -> sira numaralarini ve sayaclari sifirla (iki kartta da yapin)
+//   /stat, /info       -> sayaclar / ayarlar
+//   /fec 0|1           -> Hamming(7,4) FEC (iki kartta da ayni olmali)
+//   /hiz <cip/s>       -> verici cip hizi (alici hizi onsozden kendisi bulur)
+//   /isik 1|0          -> LED surekli yanik/sonuk (hizalama icin)
+//   /olc               -> D26 gerilimini olc (tani; kart yeniden baslar)
+//   /selftest          -> protokol oz-testi
 
 #include "config.h"
 #include "src/frame.h"
@@ -28,178 +35,444 @@
 static String line;
 static vlc::VlcRx rx;
 static bool fec = false;
-static uint8_t txSeq = 0;
+static bool quiet = false;
 static uint8_t frameBits[vlc::kMaxFrameBytes];
-
 static uint32_t txFrames = 0, rxOk = 0, rxBadCrc = 0, rxBadHeader = 0;
 
-// ---- ARQ (Stop-and-Wait) ----
-enum ArqMode : uint8_t { ARQ_NONE = 0, ARQ_SW = 1 };
+// ---------------------------------------------------------------- ARQ ayarlari
+enum ArqMode : uint8_t { ARQ_NONE, ARQ_SW, ARQ_GBN, ARQ_SR };
+static const char* const kModeNames[] = {"yok", "Stop-and-Wait", "Go-Back-N", "Selective Repeat"};
 static ArqMode arqMode = ARQ_SW;
+static constexpr uint8_t kMaxWindow = 8;  // tampon boyutu; 8 bit sira alaninda SR icin 128'e kadar guvenli
+static uint8_t windowCfg = 4;             // gbn/sr pencere boyu
 static constexpr uint8_t kMaxTries = 10;
-static constexpr uint32_t kTurnaroundMs = 20;  // karsi tarafin ACK'i hazirlamasi + guvenlik payi
-static uint8_t lossPercent = 0;                // alici tarafta yapay kayip (yuzde)
+static constexpr uint32_t kTurnaroundMs = 20;
+static uint8_t lossPercent = 0;
 
-struct PendingTx {
-  bool active = false;
-  uint8_t seq = 0;
-  uint8_t len = 0;
+static uint8_t windowSize() { return arqMode == ARQ_SW ? 1 : windowCfg; }
+static inline uint8_t seqDiff(uint8_t a, uint8_t b) { return (uint8_t)(a - b); }
+
+// ---------------------------------------------------------------- Istatistik
+static uint32_t arqDelivered = 0, arqRetrans = 0, arqFailed = 0;
+static uint64_t arqRttSumMs = 0;
+static uint32_t rxDelivered = 0, rxDuplicates = 0, rxOutOfOrder = 0, rxDropped = 0;
+
+// ---------------------------------------------------------------- Gonderici durumu
+struct Slot {
+  uint8_t len;
   uint8_t data[vlc::kMaxPayload];
-  uint8_t tries = 0;
-  uint32_t sentAtMs = 0, firstSentAtMs = 0, timeoutMs = 0;
+  bool acked, needSend, sent;
+  uint8_t tries;
+  uint32_t sentAtMs, firstSentAtMs, timeoutMs;
 };
-static PendingTx pending;
+static Slot slots[kMaxWindow];
+static uint8_t sndBase = 0, sndNext = 0;  // bekleyen cerceveler: [sndBase, sndNext)
+// (makro: Arduino on-islemcisi Slot& donduren fonksiyonlarin prototipini struct tanimindan once ekliyor)
+#define slotOf(seq) (slots[(uint8_t)(seq) % kMaxWindow])
+static uint8_t outstanding() { return seqDiff(sndNext, sndBase); }
 
-// Onceki mesaj onaylanmadan yazilan satirlar burada bekler
-static constexpr int kQueueLen = 8;
+static constexpr int kQueueLen = 16;
 static String outQueue[kQueueLen];
 static int qHead = 0, qCount = 0;
 
-static int lastDeliveredSeq = -1;  // alici: tekrarlari ayiklamak icin
-static uint32_t arqDelivered = 0, arqRetrans = 0, arqFailed = 0, rxDuplicates = 0, rxDropped = 0;
-static uint64_t arqRttSumMs = 0;
+// /test durumu
+static uint32_t testRemaining = 0, testCount = 0, testStartMs = 0;
+static uint32_t testDeliveredStart = 0, testFailedStart = 0, testRetransStart = 0;
+static uint8_t testLen = 32;
+static bool testRunning = false;
 
-static void printInfo() {
-  Serial.println("== VLC dugumu ==");
-  Serial.printf("LED pini: %d, alici dijital: %d, alici analog: %d\n", PIN_LED_TX, PIN_RX_DIGITAL, PIN_RX_ANALOG);
-  Serial.printf("Cip hizi: %u cip/s, FEC: %s, en buyuk yuk: %d B\n", (unsigned)vlc::phy::chipRate(),
-                fec ? "acik" : "kapali", vlc::kMaxPayload);
-}
+// ---------------------------------------------------------------- Alici durumu
+static bool rxSynced = false;
+static uint8_t rcvBase = 0;  // sw/gbn: beklenen sira; sr: pencere tabani
+static bool rcvHave[kMaxWindow];
+static uint8_t rcvLen[kMaxWindow];
+static uint8_t rcvBuf[kMaxWindow][vlc::kMaxPayload];
 
-static void printStats() {
-  Serial.printf("Gonderilen: %u | Alinan OK: %u, CRC hatali: %u, baslik hatali: %u\n", (unsigned)txFrames,
-                (unsigned)rxOk, (unsigned)rxBadCrc, (unsigned)rxBadHeader);
-  Serial.printf("Alici kenar: %u, dijital seviye: %d, analog (D34): %u mV, zamanlayici tik: %u\n",
-                (unsigned)vlc::phy::rxEdges(), digitalRead(PIN_RX_DIGITAL), (unsigned)analogReadMilliVolts(PIN_RX_ANALOG),
-                (unsigned)vlc::phy::txTicks());
-  Serial.printf("Senkron kaybi: %u, Manchester ihlali: %u, kuyruk tasmasi: %u\n", (unsigned)rx.syncLosses,
-                (unsigned)rx.violations, (unsigned)vlc::phy::rxOverflows());
-  Serial.printf("ARQ (%s): onaylanan %u, yeniden gonderim %u, basarisiz %u, ort. sure %u ms | alinan tekrar %u, "
-                "yapay kayip %u (%%%u)\n",
-                arqMode == ARQ_SW ? "Stop-and-Wait" : "yok", (unsigned)arqDelivered, (unsigned)arqRetrans,
-                (unsigned)arqFailed, (unsigned)(arqDelivered ? arqRttSumMs / arqDelivered : 0), (unsigned)rxDuplicates,
-                (unsigned)rxDropped, (unsigned)lossPercent);
-}
+static constexpr int kAckQueueLen = 16;
+static uint8_t ackQueue[kAckQueueLen];
+static int ackHead = 0, ackCount = 0;
 
-// Ham cerceve gonderimi; donus: cercevenin havada kalma suresi (ms), hata halinde 0.
-static uint32_t sendFrame(uint8_t type, uint8_t seq, const uint8_t* payload, uint8_t len) {
-  size_t nbits = vlc::buildFrameBits(type, seq, payload, len, fec, frameBits);
-  uint32_t start = millis();
-  while (vlc::phy::txBusy() && millis() - start < 1000) delay(1);
-  if (!nbits || !vlc::phy::sendBits(frameBits, nbits)) return 0;
-  txFrames++;
+// ================================================================ Yardimcilar
+static uint32_t airtimeMs(size_t nbits) {
   return (uint32_t)((vlc::chipCount(nbits) * 1000ull) / vlc::phy::chipRate()) + 1;
 }
 
 static uint32_t ackAirtimeMs() {
-  size_t ackBits = (vlc::kPreambleLen + 1) * 8 + (vlc::kHeaderLen + 2) * (fec ? 14 : 8);
-  return (uint32_t)((vlc::chipCount(ackBits) * 1000ull) / vlc::phy::chipRate()) + 1;
+  return airtimeMs((vlc::kPreambleLen + 1) * 8 + (vlc::kHeaderLen + 2) * (fec ? 14 : 8));
 }
 
-static void transmitPending() {
-  uint32_t air = sendFrame(vlc::kTypeData, pending.seq, pending.data, pending.len);
-  if (!air) {
-    Serial.println("Gonderilemedi");
-    pending.active = false;
-    return;
-  }
-  pending.tries++;
-  pending.sentAtMs = millis();
-  if (pending.tries == 1) pending.firstSentAtMs = pending.sentAtMs;
-  pending.timeoutMs = air + ackAirtimeMs() + kTurnaroundMs;
-  if (pending.tries == 1) {
-    Serial.printf("-> GONDERILDI #%u (%u B, ~%u ms): ", pending.seq, pending.len, (unsigned)air);
-    Serial.write(pending.data, pending.len);
-    Serial.println(arqMode == ARQ_SW ? "  [onay bekleniyor]" : "");
-  } else {
+// Ham cerceve gonderimi (gonderici bos olmali); donus: havada kalma suresi (ms), hata halinde 0.
+static uint32_t sendFrame(uint8_t type, uint8_t seq, const uint8_t* payload, uint8_t len) {
+  size_t nbits = vlc::buildFrameBits(type, seq, payload, len, fec, frameBits);
+  if (!nbits || !vlc::phy::sendBits(frameBits, nbits)) return 0;
+  txFrames++;
+  return airtimeMs(nbits);
+}
+
+static void queueAck(uint8_t seq) {
+  if (ackCount == kAckQueueLen) return;  // doluysa atilir; gonderici zaman asimiyla toparlar
+  ackQueue[(ackHead + ackCount) % kAckQueueLen] = seq;
+  ackCount++;
+}
+
+static void resetArq() {
+  sndBase = sndNext = 0;
+  for (auto& s : slots) s = Slot{};
+  qHead = qCount = 0;
+  for (auto& q : outQueue) q = "";
+  ackHead = ackCount = 0;
+  rxSynced = false;
+  rcvBase = 0;
+  memset(rcvHave, 0, sizeof(rcvHave));
+  testRunning = false;
+  testRemaining = 0;
+  arqDelivered = arqRetrans = arqFailed = 0;
+  arqRttSumMs = 0;
+  rxDelivered = rxDuplicates = rxOutOfOrder = rxDropped = 0;
+  txFrames = rxOk = rxBadCrc = rxBadHeader = 0;
+}
+
+// ================================================================ Gonderici mantigi
+static void transmitSlot(uint8_t seq) {
+  Slot& s = slotOf(seq);
+  uint32_t air = sendFrame(vlc::kTypeData, seq, s.data, s.len);
+  if (!air) return;  // gonderici mesgul; bir sonraki turda tekrar denenir
+  s.needSend = false;
+  s.sent = true;
+  s.tries++;
+  s.sentAtMs = millis();
+  if (s.tries == 1) s.firstSentAtMs = s.sentAtMs;
+  s.timeoutMs = air + 2 * ackAirtimeMs() + kTurnaroundMs;
+  if (s.tries > 1) {
     arqRetrans++;
-    Serial.printf("   ! zaman asimi -> #%u tekrar gonderildi (deneme %u/%u)\n", pending.seq, pending.tries, kMaxTries);
+    if (!quiet) Serial.printf("   ! #%u tekrar gonderildi (deneme %u/%u)\n", seq, s.tries, kMaxTries);
+  } else if (!quiet) {
+    Serial.printf("-> GONDERILDI #%u (%u B, ~%u ms): ", seq, s.len, (unsigned)air);
+    Serial.write(s.data, s.len);
+    Serial.println(arqMode == ARQ_NONE ? "" : "  [onay bekleniyor]");
   }
-  if (arqMode == ARQ_NONE) pending.active = false;  // tek atis: onay beklenmez
 }
 
-static void startSend(const String& text) {
-  size_t len = text.length();
-  if (len > vlc::kMaxPayload) {
-    Serial.printf("Uyari: mesaj %u bayt, ilk %d bayt gonderiliyor\n", (unsigned)len, vlc::kMaxPayload);
-    len = vlc::kMaxPayload;
+static void frameDone(uint8_t seq, bool ok) {
+  Slot& s = slotOf(seq);
+  s.acked = true;
+  if (ok) {
+    uint32_t rtt = millis() - s.firstSentAtMs;
+    arqDelivered++;
+    arqRttSumMs += rtt;
+    if (!quiet) Serial.printf("   + ONAY #%u (%u deneme, %u ms)\n", seq, s.tries, (unsigned)rtt);
+  } else {
+    arqFailed++;
+    Serial.printf("   X #%u BASARISIZ: %u denemede onay gelmedi (isik hizali mi?)\n", seq, s.tries);
   }
-  pending.active = true;
-  pending.seq = txSeq++;
-  pending.len = (uint8_t)len;
-  memcpy(pending.data, text.c_str(), len);
-  pending.tries = 0;
-  transmitPending();
 }
 
-static void sendText(const String& text) {
-  if (pending.active || qCount) {
-    if (qCount == kQueueLen) {
-      Serial.println("Kuyruk dolu, mesaj atildi");
-      return;
+static void slideWindow() {
+  while (sndBase != sndNext && slotOf(sndBase).acked) sndBase++;
+}
+
+// Kuyruktan (ya da /test uretecinden) bir sonraki yuku alir.
+static bool nextPayload(uint8_t* data, uint8_t* len) {
+  if (qCount) {
+    String& m = outQueue[qHead];
+    size_t n = m.length();
+    if (n > vlc::kMaxPayload) {
+      Serial.printf("Uyari: mesaj %u bayt, ilk %d bayt gonderiliyor\n", (unsigned)n, vlc::kMaxPayload);
+      n = vlc::kMaxPayload;
     }
-    outQueue[(qHead + qCount) % kQueueLen] = text;
-    qCount++;
-    Serial.printf("(kuyrukta %d mesaj; onceki mesajin onayi bekleniyor)\n", qCount);
-    return;
-  }
-  startSend(text);
-}
-
-static void serviceArq() {
-  if (pending.active && !vlc::phy::txBusy() && millis() - pending.sentAtMs >= pending.timeoutMs) {
-    if (pending.tries >= kMaxTries) {
-      arqFailed++;
-      Serial.printf("   X #%u BASARISIZ: %u denemede onay gelmedi (isik hizali mi?)\n", pending.seq, pending.tries);
-      pending.active = false;
-    } else {
-      transmitPending();
-    }
-  }
-  if (!pending.active && qCount) {
-    String next = outQueue[qHead];
-    outQueue[qHead] = "";
+    memcpy(data, m.c_str(), n);
+    *len = (uint8_t)n;
+    m = "";
     qHead = (qHead + 1) % kQueueLen;
     qCount--;
-    startSend(next);
+    return true;
+  }
+  if (testRemaining) {
+    uint32_t idx = testCount - testRemaining;
+    char head[8];
+    int k = snprintf(head, sizeof(head), "T%04u ", (unsigned)(idx % 10000));
+    memcpy(data, head, k);
+    for (int i = k; i < testLen; i++) data[i] = (uint8_t)('a' + (idx + i) % 26);
+    *len = testLen;
+    testRemaining--;
+    return true;
+  }
+  return false;
+}
+
+static void checkTimeouts() {
+  uint32_t now = millis();
+  uint8_t n = outstanding();
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t seq = (uint8_t)(sndBase + i);
+    Slot& s = slotOf(seq);
+    if (s.acked || !s.sent || s.needSend || now - s.sentAtMs < s.timeoutMs) continue;
+    if (s.tries >= kMaxTries) {
+      frameDone(seq, false);  // vazgec, pencere ilerlesin
+      continue;
+    }
+    if (arqMode == ARQ_GBN) {
+      // Geri don: suresi dolan cerceveden itibaren bekleyen her cerceve yeniden gidecek
+      if (!quiet) Serial.printf("   ! zaman asimi #%u -> %u cerceve geri donuluyor\n", seq, (unsigned)(n - i));
+      for (uint8_t j = i; j < n; j++) {
+        Slot& t = slotOf((uint8_t)(sndBase + j));
+        if (!t.acked) t.needSend = true;
+      }
+      break;
+    }
+    if (!quiet && arqMode == ARQ_SR) Serial.printf("   ! zaman asimi #%u\n", seq);
+    s.needSend = true;  // sw/sr: yalniz bu cerceve
+  }
+  slideWindow();
+}
+
+static void finishTestIfDone() {
+  if (!testRunning || testRemaining || qCount || outstanding()) return;
+  testRunning = false;
+  uint32_t ms = millis() - testStartMs;
+  uint32_t ok = arqDelivered - testDeliveredStart;
+  uint64_t bits = (uint64_t)ok * testLen * 8;
+  Serial.printf("== TEST BITTI (%s, pencere %u, %u B yuk, %u cip/s, kayip %%%u) ==\n", kModeNames[arqMode],
+                windowSize(), testLen, (unsigned)vlc::phy::chipRate(), lossPercent);
+  Serial.printf("   %u/%u cerceve onaylandi, %u basarisiz, %u yeniden gonderim\n", (unsigned)ok, (unsigned)testCount,
+                (unsigned)(arqFailed - testFailedStart), (unsigned)(arqRetrans - testRetransStart));
+  Serial.printf("   sure %u ms, faydali veri hizi %u bit/s\n", (unsigned)ms, (unsigned)(ms ? bits * 1000 / ms : 0));
+}
+
+// Gonderici bosken bir sonraki isi secer: once ACK, sonra tekrar, sonra yeni cerceve.
+static void serviceTx() {
+  if (arqMode != ARQ_NONE) checkTimeouts();
+  finishTestIfDone();
+  if (vlc::phy::txBusy()) return;
+
+  if (ackCount) {
+    if (sendFrame(vlc::kTypeAck, ackQueue[ackHead], nullptr, 0)) {
+      ackHead = (ackHead + 1) % kAckQueueLen;
+      ackCount--;
+    }
+    return;
+  }
+
+  if (arqMode == ARQ_NONE) {  // onaysiz: siradakini gonder, beklemeden unut
+    Slot& s = slotOf(sndNext);
+    uint8_t len;
+    if (nextPayload(s.data, &len)) {
+      s.len = len;
+      s.tries = 0;
+      transmitSlot(sndNext);
+      sndNext++;
+      sndBase = sndNext;
+    }
+    return;
+  }
+
+  uint8_t n = outstanding();
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t seq = (uint8_t)(sndBase + i);
+    if (slotOf(seq).needSend) {
+      transmitSlot(seq);
+      return;
+    }
+  }
+
+  if (n < windowSize()) {
+    Slot& s = slotOf(sndNext);
+    uint8_t len;
+    if (nextPayload(s.data, &len)) {
+      s.len = len;
+      s.acked = s.needSend = s.sent = false;
+      s.tries = 0;
+      uint8_t seq = sndNext++;
+      transmitSlot(seq);
+    }
   }
 }
 
-static void onAck(uint8_t seq) {
-  if (!pending.active || seq != pending.seq) return;  // gec gelen / eski ACK
-  uint32_t rtt = millis() - pending.firstSentAtMs;
-  arqDelivered++;
-  arqRttSumMs += rtt;
-  Serial.printf("   + ONAY #%u alindi (%u deneme, %u ms)\n", seq, pending.tries, (unsigned)rtt);
-  pending.active = false;
+static void onAck(uint8_t a) {
+  uint8_t n = outstanding();
+  uint8_t off = seqDiff(a, sndBase);
+  if (off >= n) return;  // pencere disi: gec gelen / eski ACK
+  if (arqMode == ARQ_SR) {
+    if (!slotOf(a).acked) frameDone(a, true);
+  } else {
+    for (uint8_t i = 0; i <= off; i++) {  // toplu ACK: tabandan a'ya kadar hepsi
+      uint8_t seq = (uint8_t)(sndBase + i);
+      if (!slotOf(seq).acked) frameDone(seq, true);
+    }
+  }
+  slideWindow();
+}
+
+// ================================================================ Alici mantigi
+static void deliver(uint8_t seq, const uint8_t* data, uint8_t len) {
+  rxDelivered++;
+  if (quiet) return;
+  Serial.printf("<- ALINDI #%u (%u B, cip %u us", seq, len, (unsigned)rx.sync().chipUs());
+  if (fec) Serial.printf(", %u duzeltme", rx.frame().corrected());
+  Serial.print("): ");
+  Serial.write(data, len);
+  Serial.println();
 }
 
 static void onData(const vlc::FrameReceiver& f) {
   uint8_t seq = f.seq();
-  if ((int)seq != lastDeliveredSeq) {
-    lastDeliveredSeq = seq;
-    Serial.printf("<- ALINDI #%u (%u B, cip %u us", seq, f.length(), (unsigned)rx.sync().chipUs());
-    if (fec) Serial.printf(", %u duzeltme", f.corrected());
-    Serial.print("): ");
-    Serial.write(f.payload(), f.length());
-    Serial.println();
-  } else {
-    rxDuplicates++;
-    Serial.printf("<- #%u tekrar geldi (onceki onay kaybolmus), yeniden onaylaniyor\n", seq);
+  if (arqMode == ARQ_NONE) {
+    deliver(seq, f.payload(), f.length());
+    return;
   }
-  if (arqMode == ARQ_SW) sendFrame(vlc::kTypeAck, seq, nullptr, 0);
+  if (!rxSynced) {  // ilk cerceve oturumu baslatir
+    rxSynced = true;
+    rcvBase = seq;
+    memset(rcvHave, 0, sizeof(rcvHave));
+  }
+  uint8_t ahead = seqDiff(seq, rcvBase);
+  uint8_t behind = seqDiff(rcvBase, seq);
+  bool recent = behind >= 1 && behind <= kMaxWindow;  // yakin zamanda teslim edilmis
+
+  if (arqMode == ARQ_SR) {
+    if (ahead >= kMaxWindow && !recent) {  // cok uzak: karsi taraf yeniden baslamis
+      rcvBase = seq;
+      memset(rcvHave, 0, sizeof(rcvHave));
+      ahead = 0;
+    }
+    if (ahead < kMaxWindow) {
+      uint8_t k = seq % kMaxWindow;
+      if (!rcvHave[k]) {
+        if (ahead) rxOutOfOrder++;  // tamponlanir, eksik gelince sirayla teslim edilir
+        rcvHave[k] = true;
+        rcvLen[k] = f.length();
+        memcpy(rcvBuf[k], f.payload(), f.length());
+      } else {
+        rxDuplicates++;
+      }
+      queueAck(seq);
+      while (rcvHave[rcvBase % kMaxWindow]) {
+        uint8_t j = rcvBase % kMaxWindow;
+        deliver(rcvBase, rcvBuf[j], rcvLen[j]);
+        rcvHave[j] = false;
+        rcvBase++;
+      }
+    } else {  // zaten teslim edilmis: ACK kaybolmus, tekrar onayla
+      rxDuplicates++;
+      queueAck(seq);
+    }
+    return;
+  }
+
+  // Stop-and-Wait ve Go-Back-N: yalniz beklenen cerceve kabul edilir
+  if (ahead == 0) {
+    deliver(seq, f.payload(), f.length());
+    rcvBase++;
+    queueAck(seq);
+  } else if (recent) {
+    rxDuplicates++;
+    if (!quiet) Serial.printf("<- #%u tekrar geldi, yeniden onaylaniyor\n", seq);
+    queueAck((uint8_t)(rcvBase - 1));
+  } else if (ahead < kMaxWindow) {
+    rxOutOfOrder++;  // arada kayip var: at, son sirali cerceveyi onayla
+    queueAck((uint8_t)(rcvBase - 1));
+  } else {  // cok uzak: yeniden esitlen
+    rcvBase = seq;
+    deliver(seq, f.payload(), f.length());
+    rcvBase++;
+    queueAck(seq);
+  }
+}
+
+// ================================================================ Komutlar
+static void printInfo() {
+  Serial.println("== VLC dugumu ==");
+  Serial.printf("LED pini: %d, alici dijital: %d, alici analog: %d\n", PIN_LED_TX, PIN_RX_DIGITAL, PIN_RX_ANALOG);
+  Serial.printf("Cip hizi: %u cip/s, FEC: %s, ARQ: %s (pencere %u), en buyuk yuk: %d B\n",
+                (unsigned)vlc::phy::chipRate(), fec ? "acik" : "kapali", kModeNames[arqMode], windowSize(),
+                vlc::kMaxPayload);
+}
+
+static void printStats() {
+  Serial.printf("Gonderilen cerceve: %u | Alinan OK: %u, CRC hatali: %u, baslik hatali: %u\n", (unsigned)txFrames,
+                (unsigned)rxOk, (unsigned)rxBadCrc, (unsigned)rxBadHeader);
+  Serial.printf("Alici kenar: %u, dijital seviye: %d, analog (D34): %u mV, zamanlayici tik: %u\n",
+                (unsigned)vlc::phy::rxEdges(), digitalRead(PIN_RX_DIGITAL),
+                (unsigned)analogReadMilliVolts(PIN_RX_ANALOG), (unsigned)vlc::phy::txTicks());
+  Serial.printf("Senkron kaybi: %u, Manchester ihlali: %u, kuyruk tasmasi: %u\n", (unsigned)rx.syncLosses,
+                (unsigned)rx.violations, (unsigned)vlc::phy::rxOverflows());
+  Serial.printf("ARQ %s (pencere %u): onaylanan %u, yeniden gonderim %u, basarisiz %u, ort. sure %u ms\n",
+                kModeNames[arqMode], windowSize(), (unsigned)arqDelivered, (unsigned)arqRetrans, (unsigned)arqFailed,
+                (unsigned)(arqDelivered ? arqRttSumMs / arqDelivered : 0));
+  Serial.printf("Alici: teslim %u, tekrar %u, sira disi %u, yapay kayip %u (%%%u)\n", (unsigned)rxDelivered,
+                (unsigned)rxDuplicates, (unsigned)rxOutOfOrder, (unsigned)rxDropped, (unsigned)lossPercent);
+}
+
+static void enqueueText(const String& text) {
+  if (qCount == kQueueLen) {
+    Serial.println("Kuyruk dolu, mesaj atildi");
+    return;
+  }
+  outQueue[(qHead + qCount) % kQueueLen] = text;
+  qCount++;
+}
+
+static void setMode(ArqMode m) {
+  resetArq();
+  arqMode = m;
+  Serial.printf("ARQ: %s, pencere %u (sayaclar sifirlandi; karsi kartta da ayni modu secin)\n", kModeNames[m],
+                windowSize());
 }
 
 static void handleCommand(const String& cmd) {
   if (!cmd.length()) return;
   if (cmd[0] != '/') {
-    sendText(cmd);
+    enqueueText(cmd);
   } else if (cmd == "/info") {
     printInfo();
   } else if (cmd == "/stat") {
     printStats();
   } else if (cmd == "/selftest") {
     vlc::runSelfTest(Serial);
+  } else if (cmd == "/arq sw") {
+    setMode(ARQ_SW);
+  } else if (cmd == "/arq gbn") {
+    setMode(ARQ_GBN);
+  } else if (cmd == "/arq sr") {
+    setMode(ARQ_SR);
+  } else if (cmd == "/arq yok") {
+    setMode(ARQ_NONE);
+  } else if (cmd.startsWith("/pencere ")) {
+    int n = cmd.substring(9).toInt();
+    if (n < 1 || n > kMaxWindow || outstanding()) {
+      Serial.printf("Gecersiz (1..%u, bekleyen cerceve yokken)\n", kMaxWindow);
+    } else {
+      windowCfg = (uint8_t)n;
+      Serial.printf("Pencere: %u%s\n", windowCfg, arqMode == ARQ_SW ? " (sw modunda pencere hep 1)" : "");
+    }
+  } else if (cmd.startsWith("/test ")) {
+    String args = cmd.substring(6);
+    args.trim();
+    int sp = args.indexOf(' ');
+    int n = args.toInt();
+    int len = sp > 0 ? args.substring(sp + 1).toInt() : 32;
+    if (n < 1 || len < 8 || len > vlc::kMaxPayload || testRunning) {
+      Serial.printf("Kullanim: /test <adet> [boyut 8..%u]\n", vlc::kMaxPayload);
+      return;
+    }
+    testCount = testRemaining = (uint32_t)n;
+    testLen = (uint8_t)len;
+    testStartMs = millis();
+    testDeliveredStart = arqDelivered;
+    testFailedStart = arqFailed;
+    testRetransStart = arqRetrans;
+    testRunning = arqMode != ARQ_NONE;
+    Serial.printf("Test basladi: %d cerceve x %d B, %s, pencere %u\n", n, len, kModeNames[arqMode], windowSize());
+  } else if (cmd.startsWith("/kayip ")) {
+    int pct = cmd.substring(7).toInt();
+    lossPercent = (uint8_t)constrain(pct, 0, 100);
+    Serial.printf("Yapay kayip: alinan cercevelerin %%%u'i atilacak\n", (unsigned)lossPercent);
+  } else if (cmd.startsWith("/sessiz ")) {
+    quiet = cmd.substring(8).toInt() != 0;
+    Serial.printf("Sessiz mod %s\n", quiet ? "acik" : "kapali");
+  } else if (cmd == "/sifirla") {
+    resetArq();
+    Serial.println("Sira numaralari ve sayaclar sifirlandi");
   } else if (cmd.startsWith("/isik ")) {
     if (vlc::phy::txBusy()) return;
     digitalWrite(PIN_LED_TX, cmd.substring(6).toInt() ? HIGH : LOW);
@@ -212,17 +485,6 @@ static void handleCommand(const String& cmd) {
     Serial.flush();
     delay(100);
     ESP.restart();
-  } else if (cmd == "/arq sw") {
-    arqMode = ARQ_SW;
-    Serial.println("ARQ: Stop-and-Wait");
-  } else if (cmd == "/arq yok") {
-    arqMode = ARQ_NONE;
-    pending.active = false;
-    Serial.println("ARQ kapali (tek atis)");
-  } else if (cmd.startsWith("/kayip ")) {
-    int pct = cmd.substring(7).toInt();
-    lossPercent = (uint8_t)constrain(pct, 0, 100);
-    Serial.printf("Yapay kayip: alinan cercevelerin %%%u'i atilacak\n", (unsigned)lossPercent);
   } else if (cmd.startsWith("/fec ")) {
     fec = cmd.substring(5).toInt() != 0;
     rx.setFec(fec);
@@ -235,8 +497,8 @@ static void handleCommand(const String& cmd) {
       Serial.printf("Gecersiz hiz (%u..%u)\n", (unsigned)vlc::phy::kMinChipRate, (unsigned)vlc::phy::kMaxChipRate);
     }
   } else {
-    Serial.println("Komutlar: <metin>, /info, /stat, /arq sw|yok, /kayip <yuzde>, /fec 0|1, /hiz <cip/s>, "
-                   "/isik 1|0, /olc, /selftest");
+    Serial.println("Komutlar: <metin>, /arq sw|gbn|sr|yok, /pencere <n>, /test <adet> [boyut], /kayip <yuzde>, "
+                   "/sessiz 0|1, /sifirla, /stat, /info, /fec 0|1, /hiz <cip/s>, /isik 1|0, /olc, /selftest");
   }
 }
 
@@ -253,13 +515,13 @@ static void pollReceiver() {
       }
       const vlc::FrameReceiver& f = rx.frame();
       if (f.type() == vlc::kTypeAck) {
-        onAck(f.seq());
+        if (arqMode != ARQ_NONE) onAck(f.seq());
       } else if (f.type() == vlc::kTypeData) {
         onData(f);
       }
     } else if (r == vlc::RX_BAD_CRC) {
       rxBadCrc++;
-      Serial.println("<- CRC HATASI (cerceve bozuk geldi)");
+      if (!quiet) Serial.println("<- CRC HATASI (cerceve bozuk geldi)");
     } else if (r == vlc::RX_BAD_HEADER) {
       rxBadHeader++;
     }
@@ -275,7 +537,7 @@ void setup() {
   analogSetPinAttenuation(PIN_RX_ANALOG, ADC_11db);
   printInfo();
   vlc::runSelfTest(Serial);
-  Serial.println("Hazir (ARQ: Stop-and-Wait). Bir metin yazip Enter'a basin.");
+  Serial.println("Hazir. Bir metin yazip Enter'a basin (komut listesi icin /? yazin).");
 }
 
 void loop() {
@@ -290,5 +552,5 @@ void loop() {
     }
   }
   pollReceiver();
-  serviceArq();
+  serviceTx();
 }

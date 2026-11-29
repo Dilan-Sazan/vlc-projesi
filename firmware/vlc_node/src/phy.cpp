@@ -24,6 +24,7 @@ uint8_t txChips[kMaxChips];
 volatile size_t txLen = 0;
 volatile size_t txPos = 0;
 volatile bool txActive = false;
+volatile bool rxWhileTx = true;
 
 uint32_t queue[kQueueSize];  // bit 31 = seviye, bit 0..30 = sure (us)
 volatile uint32_t qHead = 0, qTail = 0;
@@ -55,7 +56,7 @@ void IRAM_ATTR onEdge() {
   int64_t d = now - lastEdgeUs;
   lastEdgeUs = now;
   edges = edges + 1;
-  if (txActive) return;  // kendi isigimiz
+  if (txActive && !rxWhileTx) return;  // yari cift yonlu: kendi isigimiz
   uint32_t ended = (level ^ 1u) ^ invert;
   uint32_t dur = d > 0x7FFFFFFF ? 0x7FFFFFFFu : (uint32_t)d;
   uint32_t h = qHead, next = (h + 1) & kQueueMask;
@@ -108,6 +109,9 @@ bool sendBits(const uint8_t* bits, size_t nbits) {
 }
 
 bool txBusy() { return txActive; }
+
+void setRxDuringTx(bool enable) { rxWhileTx = enable; }
+bool rxDuringTx() { return rxWhileTx; }
 
 bool popPulse(uint8_t* level, uint32_t* durUs) {
   uint32_t t = qTail;
