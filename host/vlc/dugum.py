@@ -59,6 +59,13 @@ class Dugum:
                 print(f"[{self.ad}] {s}")
         return satirlar
 
+    def oku(self) -> list[str]:
+        """Beklemeden, o ana kadar gelmis tam satirlari dondurur (dongu icinde yoklama icin)."""
+        assert self.ser is not None
+        if not self.ser.in_waiting:
+            return []
+        return self._oku()
+
     def komut(self, metin: str, bekleme: float = 0.15) -> None:
         assert self.ser is not None
         self.ser.write((metin + "\n").encode("utf-8"))

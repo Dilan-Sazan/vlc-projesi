@@ -13,6 +13,7 @@
 //
 // Seri port (115200 baud, satir sonu: Yeni Satir / NL):
 //   <metin>            -> metni gonder (en fazla 64 bayt)
+//   /hex <onaltilik>   -> ikili yuk gonder (en fazla 64 bayt = 128 hane; dosya aktarimi icin)
 //   /arq sw|gbn|sr|yok -> ARQ protokolu (yok = onaysiz tek atis); iki kartta da ayni secilmeli
 //   /pencere <1..8>    -> gbn/sr pencere boyu (yalniz gonderende onemli)
 //   /test <n> [boyut]  -> n adet [boyut] baytlik deneme cercevesi gonder, sure ve verimi yazdir
@@ -28,7 +29,8 @@
 //   /selftest          -> protokol oz-testi
 //
 // Olcum komutlari (Python test yurutucusu icin; '@' ile baslayan satirlar makine tarafindan okunur):
-//   /log 0|1           -> her onayda "@ACK,sira,deneme,rtt_us" ve test sonunda "@TEST,..." satiri
+//   /log 0|1           -> her onayda "@ACK,sira,deneme,rtt_us", onaysiz kalan cercevede "@FAIL,sira",
+//                         test sonunda "@TEST,..."; alici tarafta teslim edilen her yuk "@RX,sira,uzunluk,onaltilik"
 //   /ber tx <adet> <boyut> -> PRBS-15 yuklu <adet> cerceveyi onaysiz, arka arkaya gonder ("@BERTX,...")
 //   /ber rx <boyut>    -> BER sayaclarini sifirla; gelen cercevelerin yukunu PRBS-15 ile bit bit karsilastir
 //   /ber sonuc         -> "@BER,saglam,crc_hatali,uzunluk_hatali,baslik_hatali,bit,bit_hatasi,fec_duzeltme"
@@ -93,8 +95,12 @@ static uint8_t sndBase = 0, sndNext = 0;  // bekleyen cerceveler: [sndBase, sndN
 #define slotOf(seq) (slots[(uint8_t)(seq) % kMaxWindow])
 static uint8_t outstanding() { return seqDiff(sndNext, sndBase); }
 
+struct OutMsg {
+  uint8_t len;
+  uint8_t data[vlc::kMaxPayload];
+};
 static constexpr int kQueueLen = 16;
-static String outQueue[kQueueLen];
+static OutMsg outQueue[kQueueLen];
 static int qHead = 0, qCount = 0;
 
 // /test durumu
@@ -141,7 +147,6 @@ static void resetArq() {
   sndBase = sndNext = 0;
   for (auto& s : slots) s = Slot{};
   qHead = qCount = 0;
-  for (auto& q : outQueue) q = "";
   ackHead = ackCount = 0;
   rxSynced = false;
   rcvBase = 0;
@@ -244,6 +249,7 @@ static void frameDone(uint8_t seq, bool ok) {
     if (!quiet) Serial.printf("   + ONAY #%u (%u deneme, %u ms)\n", seq, s.tries, (unsigned)rtt);
   } else {
     arqFailed++;
+    if (logMode) Serial.printf("@FAIL,%u\n", seq);
     Serial.printf("   X #%u BASARISIZ: %u denemede onay gelmedi (isik hizali mi?)\n", seq, s.tries);
   }
 }
@@ -255,15 +261,9 @@ static void slideWindow() {
 // Kuyruktan (ya da /test uretecinden) bir sonraki yuku alir.
 static bool nextPayload(uint8_t* data, uint8_t* len) {
   if (qCount) {
-    String& m = outQueue[qHead];
-    size_t n = m.length();
-    if (n > vlc::kMaxPayload) {
-      Serial.printf("Uyari: mesaj %u bayt, ilk %d bayt gonderiliyor\n", (unsigned)n, vlc::kMaxPayload);
-      n = vlc::kMaxPayload;
-    }
-    memcpy(data, m.c_str(), n);
-    *len = (uint8_t)n;
-    m = "";
+    const OutMsg& m = outQueue[qHead];
+    memcpy(data, m.data, m.len);
+    *len = m.len;
     qHead = (qHead + 1) % kQueueLen;
     qCount--;
     return true;
@@ -398,6 +398,16 @@ static void onAck(uint8_t a) {
 // ================================================================ Alici mantigi
 static void deliver(uint8_t seq, const uint8_t* data, uint8_t len) {
   rxDelivered++;
+  if (logMode) {
+    static const char kHex[] = "0123456789ABCDEF";
+    char out[2 * vlc::kMaxPayload + 1];
+    for (uint8_t i = 0; i < len; i++) {
+      out[2 * i] = kHex[data[i] >> 4];
+      out[2 * i + 1] = kHex[data[i] & 15];
+    }
+    out[2 * len] = 0;
+    Serial.printf("@RX,%u,%u,%s\n", seq, len, out);
+  }
   if (quiet) return;
   Serial.printf("<- ALINDI #%u (%u B, cip %u us", seq, len, (unsigned)rx.chipUs());
   if (fec) Serial.printf(", %u duzeltme", rx.frame().corrected());
@@ -495,13 +505,49 @@ static void printStats() {
                 (unsigned)rxDuplicates, (unsigned)rxOutOfOrder, (unsigned)rxDropped, (unsigned)lossPercent);
 }
 
-static void enqueueText(const String& text) {
+static void enqueueBytes(const uint8_t* data, size_t n) {
   if (qCount == kQueueLen) {
-    Serial.println("Kuyruk dolu, mesaj atildi");
+    Serial.println(logMode ? "@DOLU" : "Kuyruk dolu, mesaj atildi");
     return;
   }
-  outQueue[(qHead + qCount) % kQueueLen] = text;
+  if (n > vlc::kMaxPayload) {
+    Serial.printf("Uyari: mesaj %u bayt, ilk %d bayt gonderiliyor\n", (unsigned)n, vlc::kMaxPayload);
+    n = vlc::kMaxPayload;
+  }
+  OutMsg& m = outQueue[(qHead + qCount) % kQueueLen];
+  memcpy(m.data, data, n);
+  m.len = (uint8_t)n;
   qCount++;
+}
+
+static int hexVal(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+// "/hex 48656C6C6F" -> ikili yuk. Hatali girdide hicbir sey gonderilmez.
+static void enqueueHex(const String& hex) {
+  size_t n = hex.length();
+  if (n == 0 || n % 2 || n / 2 > vlc::kMaxPayload) {
+    if (logMode) {
+      Serial.println("@HATA,hex");
+    } else {
+      Serial.printf("Kullanim: /hex <cift sayida onaltilik hane, en fazla %d bayt>\n", vlc::kMaxPayload);
+    }
+    return;
+  }
+  uint8_t buf[vlc::kMaxPayload];
+  for (size_t i = 0; i < n / 2; i++) {
+    int hi = hexVal(hex[2 * i]), lo = hexVal(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) {
+      Serial.println(logMode ? "@HATA,hex" : "Gecersiz onaltilik hane");
+      return;
+    }
+    buf[i] = (uint8_t)(hi << 4 | lo);
+  }
+  enqueueBytes(buf, n / 2);
 }
 
 static void setMode(ArqMode m) {
@@ -514,7 +560,11 @@ static void setMode(ArqMode m) {
 static void handleCommand(const String& cmd) {
   if (!cmd.length()) return;
   if (cmd[0] != '/') {
-    enqueueText(cmd);
+    enqueueBytes((const uint8_t*)cmd.c_str(), cmd.length());
+  } else if (cmd.startsWith("/hex ")) {
+    String h = cmd.substring(5);
+    h.trim();
+    enqueueHex(h);
   } else if (cmd == "/info") {
     printInfo();
   } else if (cmd == "/stat") {
@@ -653,7 +703,7 @@ static void handleCommand(const String& cmd) {
     }
   } else {
     Serial.println("Komutlar: <metin>, /arq sw|gbn|sr|yok, /pencere <n>, /test <adet> [boyut], /kayip <yuzde>, "
-                   "/sessiz 0|1, /sifirla, /stat, /info, /mod man|ook|ppm, /fec 0|1, /hiz <cip/s>, /isik 1|0, /olc, /selftest");
+                   "/hex <onaltilik>, /sessiz 0|1, /sifirla, /stat, /info, /mod man|ook|ppm, /fec 0|1, /hiz <cip/s>, /isik 1|0, /olc, /selftest");
   }
 }
 
@@ -692,6 +742,7 @@ static void pollReceiver() {
 }
 
 void setup() {
+  Serial.setRxBufferSize(1024);  // dosya aktariminda arka arkaya gelen /hex satirlari icin
   Serial.begin(SERIAL_BAUD);
   delay(500);
   if (!vlc::phy::begin(PIN_LED_TX, PIN_RX_DIGITAL, RX_INVERTED, DEFAULT_CHIP_RATE)) {
@@ -710,7 +761,7 @@ void loop() {
       line.trim();
       handleCommand(line);
       line = "";
-    } else if (line.length() < 120) {
+    } else if (line.length() < 200) {  // /hex icin 5 + 128 hane
       line += c;
     }
   }

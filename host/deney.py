@@ -7,6 +7,7 @@ Ornekler (host klasorunden):
   python deney.py mod --etiket isik=oda                            (T4: man, ook, ppm)
   python deney.py fec --boyutlar 16,64 --etiket mesafe=10cm        (T5)
   python deney.py arq --protokoller sw,gbn,sr --boyut 64 --adet 200 (T6)
+  python deney.py dosya ornek.pdf --protokol sr                    (dosya aktarimi + SHA-256, rapor 7.2)
 
 Ortak secenekler: --a COM3 --b COM4 (A ve B portlari), --yon AB|BA (veriyi gonderen -> alan),
 --etiket "anahtar=deger;..." (mesafe, isik, aci gibi olcum kosullari; CSV'ye ayri sutunlar olarak yazilir),
@@ -18,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import random
 import math
 import statistics
 import sys
@@ -25,6 +28,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from vlc import aktarim
+from vlc.dosya import parcala
 from vlc.dugum import Dugum
 
 VERI = Path(__file__).resolve().parent.parent / "analiz" / "veri"
@@ -284,6 +289,75 @@ def k_arq(args) -> None:
         al.kapat()
 
 
+def k_dosya(args) -> None:
+    kaynak = Path(args.dosya)
+    veri = kaynak.read_bytes()
+    oturum = random.randrange(256)
+    parcalar = parcala(veri, kaynak.name, oturum)
+    ozet = hashlib.sha256(veri).hexdigest()
+    print(f"{kaynak.name}: {len(veri)} B, {len(parcalar) - 1} veri parcasi + 1 ust bilgi, SHA-256 {ozet[:16]}...")
+    g, al = dugumler(args)
+    try:
+        for d in (g, al):
+            aktarim.hazirla(d, args.protokol, args.pencere, args.mod, args.hiz, args.fec)
+        al.komut(f"/kayip {args.kayip}")
+        alici = aktarim.Alici(al, oturum)
+
+        def ilerleme(n, toplam):
+            if n % 10 == 0 or n == toplam:
+                print(f"\r  {n}/{toplam} parca onaylandi", end="", flush=True)
+
+        t0 = time.time()
+        sonuc, sira = aktarim.gonder(g, parcalar, yan=alici.bosalt, ilerleme=ilerleme)
+        print()
+        turlar = 1
+        # Tum parcalar onaylandiysa alici da hepsini teslim etmistir; yine de eksik varsa yeniden iste
+        son = time.time() + 5
+        while not alici.bosalt() and time.time() < son:
+            time.sleep(0.01)
+        while not alici.b.tamam and turlar <= 3:
+            eksik = [0] if not alici.b.ust_bilgi_var else [i + 1 for i in alici.b.eksikler()]
+            print(f"  alicida {len(eksik)} parca eksik, yeniden gonderiliyor")
+            sonuc, sira = aktarim.gonder(g, parcalar, sec=eksik, yan=alici.bosalt, sonuc=sonuc, sira_baslangic=sira)
+            son = time.time() + 5
+            while not alici.bosalt() and time.time() < son:
+                time.sleep(0.01)
+            turlar += 1
+        sure = (alici.son_rx or time.time()) - t0
+        b = alici.b
+        dogru = b.dogrula()
+        if b.tamam:
+            cikti = Path(args.cikti)
+            cikti.mkdir(parents=True, exist_ok=True)
+            hedef = cikti / (b.ad or "alinan.bin")
+            hedef.write_bytes(b.veri())
+        rtt_ms = sorted(x / 1000 for x in sonuc.rtt_us)
+        satir = {**ortak(args, "dosya"), "dosya": kaynak.name, "boyut_B": len(veri), "parca": len(parcalar),
+                 "protokol": args.protokol, "pencere": args.pencere, "modulasyon": MOD_ADLARI[args.mod],
+                 "hiz_cip_s": args.hiz, "fec": args.fec, "yapay_kayip_yuzde": args.kayip, "sure_s": round(sure, 3),
+                 "goodput_bit_s": round(len(veri) * 8 / sure) if sure > 0 else 0,
+                 "yeniden_gonderim": sonuc.yeniden_gonderim, "uygulama_tekrari": sonuc.uygulama_tekrari,
+                 "tur": turlar, "alicida_tekrar": b.tekrar,
+                 "rtt_medyan_ms": round(statistics.median(rtt_ms), 2) if rtt_ms else "",
+                 "sha256_gonderen": ozet, "sha256_alan": hashlib.sha256(b.veri()).hexdigest() if b.tamam else "",
+                 "sha256_eslesme": int(dogru)}
+        yol = csv_ekle("dosya", satir)
+        if dogru:
+            print(f"SHA-256 ESLESTI: {ozet}\n  {len(veri)} B {sure:.2f} s'de aktarildi, goodput "
+                  f"{satir['goodput_bit_s']} bit/s, {sonuc.yeniden_gonderim} ARQ tekrari -> {hedef}")
+        elif b.tamam:
+            print(f"HATA: SHA-256 ESLESMEDI (gonderen {ozet}, alan {satir['sha256_alan']})")
+        else:
+            print(f"HATA: dosya tamamlanamadi, {len(b.eksikler())} parca eksik")
+        print(f"-> {yol}")
+    finally:
+        al.komut("/kayip 0")
+        for d in (g, al):
+            aktarim.birak(d)
+        g.kapat()
+        al.kapat()
+
+
 def main(argv: list[str] | None = None) -> int:
     ortak_ap = argparse.ArgumentParser(add_help=False)
     ortak_ap.add_argument("--a", default="COM3", help="A dugumunun portu (varsayilan COM3)")
@@ -335,6 +409,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fec", type=int, choices=[0, 1], default=0)
     p.add_argument("--tekrar", type=int, default=1)
     p.set_defaults(f=k_arq)
+
+    p = alt.add_parser("dosya", parents=[ortak_ap], help="dosya aktarimi + SHA-256 dogrulama (rapor 7.2)")
+    p.add_argument("dosya", help="gonderilecek dosya")
+    p.add_argument("--protokol", choices=["sw", "gbn", "sr"], default="sr")
+    p.add_argument("--pencere", type=int, default=4)
+    p.add_argument("--hiz", type=int, default=10000)
+    p.add_argument("--fec", type=int, choices=[0, 1], default=0)
+    p.add_argument("--cikti", default="alinan", help="alinan dosyanin yazilacagi klasor")
+    p.add_argument("--kayip", type=int, default=0, help="alicida yapay kayip yuzdesi (ARQ'yu sinamak icin)")
+    p.set_defaults(f=k_dosya)
 
     args = ap.parse_args(argv)
     try:

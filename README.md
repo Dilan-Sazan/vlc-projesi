@@ -94,5 +94,5 @@ karşılaştırılmasıyla ölçülür (CRC'si bozuk çerçeveler dahil); hata y
 - [x] Geri kanal ve ARQ (SW / GBN / SR)
 - [x] NRZ-OOK ve 4-PPM (firmware; Python referansında yalnız Manchester)
 - [x] Test yürütücü ve CSV kaydı (host/deney.py), grafikler (analiz/grafik.py)
-- [ ] Dosya gönderimi + SHA-256 doğrulama (rapor 7.2)
+- [x] Dosya gönderimi + SHA-256 doğrulama (rapor 7.2): `deney.py dosya <dosya>` (tek PC, `dosya.csv`), `dosya.py gonder|al` (iki PC) — ışıkla doğrulandı: 5,9 kB metin ve 54,5 kB PNG iki yönde SHA-256 eşleşti (~4,1 kbit/s); %20 yapay kayıpla SW/GBN/SR üçünde de eşleşti
 - [ ] T1–T7 deneyleri: T3, T4, T6 temas mesafesinde ölçüldü; mesafe gerektirenler (T1, T2, T5, T7) için Rf = 100 kΩ / 1 MΩ bekleniyor
