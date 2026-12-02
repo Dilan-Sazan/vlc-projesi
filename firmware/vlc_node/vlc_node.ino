@@ -61,6 +61,7 @@ static constexpr uint8_t kMaxTries = 10;
 static constexpr uint32_t kTurnaroundMs = 20;
 static uint8_t lossPercent = 0;
 static bool logMode = false;  // '@' satirlari
+static bool aimMode = false;  // /nisan: karttaki LED (GPIO2) alici dijital seviyesini gosterir
 
 // BER olcumu (PRBS-15 yuk)
 static bool berRx = false;
@@ -567,6 +568,19 @@ static void handleCommand(const String& cmd) {
     enqueueHex(h);
   } else if (cmd == "/info") {
     printInfo();
+  } else if (cmd.startsWith("/nisan ")) {
+    aimMode = cmd.substring(7).toInt() != 0;
+    pinMode(2, OUTPUT);
+    digitalWrite(2, LOW);
+    Serial.printf("Nisan gostergesi %s (karttaki LED = isik esigi asiyor)\n", aimMode ? "acik" : "kapali");
+  } else if (cmd == "/esik") {
+    // Karsilastirici esigi (trimpot ayari icin): D35 ve D34 ortalamasi
+    uint32_t e = 0, a = 0;
+    for (int i = 0; i < 32; i++) {
+      e += analogReadMilliVolts(PIN_THRESHOLD);
+      a += analogReadMilliVolts(PIN_RX_ANALOG);
+    }
+    Serial.printf("@ESIK,%u,%u,%d\n", (unsigned)(e / 32), (unsigned)(a / 32), digitalRead(PIN_RX_DIGITAL));
   } else if (cmd == "/stat") {
     printStats();
   } else if (cmd == "/selftest") {
@@ -749,12 +763,19 @@ void setup() {
     Serial.println("HATA: fiziksel katman baslatilamadi");
   }
   analogSetPinAttenuation(PIN_RX_ANALOG, ADC_11db);
+  analogSetPinAttenuation(PIN_THRESHOLD, ADC_11db);
   printInfo();
   vlc::runSelfTest(Serial);
   Serial.println("Hazir. Bir metin yazip Enter'a basin (komut listesi icin /? yazin).");
 }
 
 void loop() {
+  if (aimMode && !vlc::phy::txBusy()) {
+    // Gosterge: karttaki LED (varsa, GPIO2) ve bu kartin verici LED'i
+    int s = digitalRead(PIN_RX_DIGITAL);
+    digitalWrite(2, s);
+    digitalWrite(PIN_LED_TX, s);
+  }
   while (Serial.available()) {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
