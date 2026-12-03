@@ -1,8 +1,26 @@
 # Sunum Rehberi — VLC ile Uçtan Uca Veri İletimi
 
 Bu dosya sunuma hazırlanman için: **ne anlatacağın, nasıl anlatacağın, demoyu nasıl yapacağın ve
-hocanın sorabileceği sorular.** Süre belli olmadığı için akış **~12 dakika sunum + ~5 dakika demo**
-varsayımıyla yazıldı; süre kısaysa ★ işaretli bölümleri öne al, gerisini kısalt.
+hocanın sorabileceği sorular.** Toplam süre **10 dakika**: ~6,5 dk slayt + ~3 dk demo + ~30 sn pay.
+
+**Slaytlar hazır** (10 slayt, her slaytın altında "konuşmacı notu" olarak ne söyleyeceğin yazılı):
+https://claude.ai/artifact/S8SietPN2EJrFkYAAfmNJx — PowerPoint (.pptx) veya PDF olarak indirilebilir.
+
+| # | Slayt | Süre | Toplam |
+|---|---|---|---|
+| 1 | Kapak | 20 sn | 0:20 |
+| 2 | Neden ışık? | 40 sn | 1:00 |
+| 3 | Sistem (donanım) | 60 sn | 2:00 |
+| 4 | Protokol katmanları | 50 sn | 2:50 |
+| 5 | Sorunlar ve çözümler | 60 sn | 3:50 |
+| 6 | Hız ve modülasyon | 45 sn | 4:35 |
+| 7 | ARQ karşılaştırması | 45 sn | 5:20 |
+| 8 | Dosya ve mesafe | 40 sn | 6:00 |
+| 9 | **Canlı demo** | 3 dk | 9:00 |
+| 10 | Sonuç + sorular | 30 sn | 9:30 |
+
+Aşağıdaki 2. bölüm slaytların daha ayrıntılı açıklaması; sunumda hepsini söylemen gerekmiyor,
+**konuşmacı notları** 10 dakikaya göre kısaltılmış hâlidir. Süre sıkışırsa 4. ve 6. slaytı kısa geç.
 
 ---
 
@@ -21,14 +39,14 @@ Sunumun her yerinde bu cümleye geri dön: **katmanlar + kendim yazdım + ölçt
 ### Slayt 1 — Başlık (15 sn)
 Ad, ders (BİL321), proje adı. "Bugün ışıkla veri göndermeyi ve bunu canlı olarak göstereceğim."
 
-### Slayt 2 — Problem ve motivasyon ★ (1 dk)
+### Slayt 2 — Problem ve motivasyon ★ (40 sn)
 - VLC (Görünür Işık Haberleşmesi): LED'i insan gözünün fark edemeyeceği hızda yakıp söndürerek veri taşımak.
 - Neden? Radyo spektrumu kalabalık; ışık lisans gerektirmez, duvardan geçmez (güvenlik), hastane/uçak gibi
   radyonun istenmediği yerlerde kullanılabilir. Li-Fi bu fikrin ticari adı.
 - **Hedef:** düşük maliyetli (iki ESP32 + birkaç lira parça) bir VLC bağlantısını sıfırdan kurmak ve
   katman katman ölçmek.
 
-### Slayt 3 — Sistem blok şeması ★ (1,5 dk)
+### Slayt 3 — Sistem blok şeması ★ (60 sn)
 ```
  PC ──USB── ESP32 A ── LED ~~~~ ışık ~~~~> fotodiyot ── LM358 ── ESP32 B ──USB── PC
                      fotodiyot <~~~~ ışık ~~~~ LED  (geri kanal: onaylar)
@@ -39,7 +57,7 @@ Ad, ders (BİL321), proje adı. "Bugün ışıkla veri göndermeyi ve bunu canl�
 - **Alıcı 2. aşama — karşılaştırıcı:** gerilim eşikten büyükse 1, küçükse 0. ESP32 bu dijital kenarları kesmeyle yakalar.
 - Çift yön: her kartta hem verici hem alıcı var → onay (ACK) mesajları geri gelebiliyor.
 
-### Slayt 4 — Protokol yığını (katmanlar) ★ (2 dk)
+### Slayt 4 — Protokol yığını (katmanlar) ★ (50 sn)
 | Katman | Ne yaptım | Bir cümlelik açıklama |
 |---|---|---|
 | Fiziksel | Manchester, NRZ-OOK, 4-PPM | Bitleri ışık darbelerine çevirme |
@@ -50,13 +68,13 @@ Ad, ders (BİL321), proje adı. "Bugün ışıkla veri göndermeyi ve bunu canl�
 | Güvenilirlik | Stop-and-Wait, Go-Back-N, Selective Repeat | Kaybolanı yeniden gönderme |
 | Uygulama | Dosya aktarımı + SHA-256 | Dosyanın birebir aynı geldiğini kanıtlama |
 
-### Slayt 5 — Manchester kodlama (1 dk)
+### (4. slaytın içinde) — Manchester kodlama
 - 1 = yüksek→düşük, 0 = düşük→yüksek. **Her bitin ortasında mutlaka bir geçiş var.**
 - Neden? (1) Alıcı saati bu geçişlerden çıkarır, ayrı saat hattı gerekmez. (2) LED ortalamada yarı yanık →
   uzun "0" ya da "1" dizilerinde bile titreme/kayma olmaz.
 - Bedeli: 1 bit = 2 çip → 10 kçip/s'de en fazla 5 kbit/s.
 
-### Slayt 6 — Karşılaşılan sorunlar ve çözümler ★ (1,5 dk) — **hocaların en sevdiği kısım**
+### Slayt 5 — Karşılaşılan sorunlar ve çözümler ★ (60 sn) — **hocaların en sevdiği kısım**
 | Sorun | Çözüm |
 |---|---|
 | LM358 yavaş → yüksek ve düşük darbeler eşit uzunlukta çıkmıyor (±10 µs) | Alıcıda **asimetri telafisi**: önsözde darbe kısalmasını ölçüp düzeltme |
@@ -66,7 +84,7 @@ Ad, ders (BİL321), proje adı. "Bugün ışıkla veri göndermeyi ve bunu canl�
 | Fotodiyot bacakları breadboard'a oturmuyor (lehim yok) | Aynı deliğe direnç bacağı "kama" |
 | LED'i fotodiyota nişanlamak zor | **Sesli nişan aracı**: LED aç/kapa farkına göre bilgisayar bip sesi (ses tizleşince doğru açı) |
 
-### Slayt 7 — Sonuçlar ★ (2 dk)
+### Slayt 6–7 — Sonuçlar: hız ve ARQ ★ (90 sn)
 Grafikler: `analiz/sekiller/t3_t4_hiz_modulasyon.png`, `analiz/sekiller/t6_arq_goodput.png`
 
 | Deney | Sonuç |
@@ -86,9 +104,12 @@ Grafikler: `analiz/sekiller/t3_t4_hiz_modulasyon.png`, `analiz/sekiller/t6_arq_g
   SR **yalnızca kaybolanı** gönderiyor.
 - *Hipotez H3 doğrulandı:* kayıpsız ve büyük çerçevede protokoller arası fark küçük (%11), küçük çerçevede büyük (%33).
 
-### Slayt 8 — Canlı demo (5 dk) — aşağıdaki 3. bölüm
+### Slayt 8 — Dosya ve mesafe (40 sn)
+SHA-256 eşleşmesi (dosya bit bit doğru), 30 cm'de hatasız, 50 cm sınırda (sorun mekanik nişan).
 
-### Slayt 9 — Sonuç ve gelecek çalışmalar (45 sn)
+### Slayt 9 — Canlı demo (3 dk) — aşağıdaki 3. bölüm
+
+### Slayt 10 — Sonuç ve gelecek çalışmalar (30 sn)
 - Bütün katmanlar çalışıyor ve ölçüldü; dosya ışıkla, bit bit doğru taşınıyor.
 - Sınırlar: mesafe (30 cm güvenilir), ortam ışığına duyarlılık, mekanik nişan.
 - Gelecek: lens / optik filtre ile menzil, AC kuplaj (ortam ışığını süzmek), daha hızlı op-amp, lehimli/sabit düzenek.
