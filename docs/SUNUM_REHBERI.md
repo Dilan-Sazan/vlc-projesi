@@ -118,23 +118,30 @@ SHA-256 eşleşmesi (dosya bit bit doğru), 30 cm'de hatasız, 50 cm sınırda (
 
 ## 3. Canlı demo senaryosu
 
-**Hazırlık (sunumdan önce, sınıfta, 10 dk):**
-1. Kartları bilgisayara tak. Hangi port hangi kart: `arduino-cli board list`; B, `/esik` komutunda trimpot değerini gösteren karttır.
-2. LED'leri yerleştir: **B'nin LED'i → A'nın fotodiyotuna değsin** (A'da hâlâ 10 kΩ var).
-   **A'nın LED'i → B'nin fotodiyotuna** kısa mesafede.
-3. Sınıf ışığı fazlaysa fotodiyotun önünü gölgele.
-4. `python host/nisan.py --tx COM3 --rx COM4 --sure 30` ile nişanı kontrol et (ses tiz olmalı).
+**Evet, demoyu sen Arduino IDE'den yapacaksın.** Python gerekmiyor; her şey iki Seri Monitör penceresinden.
 
-**Gösteri (4 adım):** 1. ve 2. adım Arduino IDE Seri Monitörü'nden (115200 baud) yapılır.
-3. adımdan önce **Seri Monitörü kapat**, yoksa Python portu açamaz ("Erişim engellendi").
-Python komutları `host` klasöründen çalıştırılır.
-1. **"Işık yanıyor mu?"** — `/isik 1`: LED yanar; elini arasına koy → alıcı seviyesi düşer. *(Seyirci için en anlaşılır an.)*
-2. **Mesaj gönder** — A'nın seri ekranına "merhaba" yaz → B'de görünür. *"Bu yazı şu an ışıkla gitti."*
-3. **Dosya aktarımı** — `python deney.py dosya <küçük bir resim>` → sonunda **SHA-256 eşleşti** yazısını göster.
-   *"SHA-256, dosyanın parmak izi. İki taraftaki parmak izi aynı → dosya tek bit bile bozulmadan geldi."*
-4. **ARQ gösterisi (en etkileyici)** — aktarım sürerken **elini bir saniye ışığın önüne koy**:
-   ekranda yeniden gönderimler görünür, aktarım kaldığı yerden devam eder ve **SHA-256 yine eşleşir**.
-   *"Bağlantı koptu ama protokol kaybolan paketleri yeniden gönderdi; veri yine eksiksiz."*
+**Hazırlık (sunumdan önce, sınıfta, 10 dk):**
+1. Kartları tak. Arduino IDE'yi **iki pencere** aç: birinde A'nın portu (bugün COM3), ötekinde B'nin (COM4).
+   Port numaraları USB girişine göre değişebilir: B, `/esik` yazınca trimpot eşiğini gösteren karttır.
+2. İki pencerede de **Seri Monitör**ü aç, hızı **115200 baud** yap.
+3. LED'leri yerleştir: **B'nin LED'i → A'nın fotodiyotuna değsin** (A'nın alıcısı yalnız temasla çalışır).
+   **A'nın LED'i → B'nin fotodiyotuna** kısa mesafede (5–10 cm; B'de 1 MΩ var, değdirirsen doyar).
+4. Sınıf ışığı fazlaysa fotodiyotun önünü gölgele. Önce bir "deneme" mesajı gönderip `+ ONAY` geldiğini gör.
+5. İki kartta da `/arq sr` yaz (güvenilir iletim açık).
+
+**Gösteri (4 adım, ~3 dk):**
+1. **"Işık görülüyor mu?"** — B'nin penceresine `/nisan 1`, A'nınkine `/isik 1` yaz. A'nın LED'i sürekli yanar,
+   B ışığı gördükçe **kendi LED'ini yakar**. Elini araya koy → B'nin LED'i söner. Sonra `/isik 0` ve `/nisan 0`.
+   *"Alıcı, vericinin ışığını görüyor; elimle kesince göremiyor."*
+2. **Mesaj gönder** — A'nın penceresine `merhaba` yaz, Enter. B'de `<- ALINDI #… merhaba` görünür,
+   A'da `+ ONAY` gelir. *"Bu yazı şu an ışıkla gitti; karşı taraf aldığını yine ışıkla onayladı."*
+3. **ARQ gösterisi (en etkileyici)** — A'ya `/test 30` yaz (30 mesaj gönderir). Gönderim sürerken **elini
+   1–2 saniye ışığın önüne koy**: A'da `! … tekrar gonderildi` satırları akar. Sonunda
+   `30/30 cerceve onaylandi, 0 basarisiz, N yeniden gonderim` yazar.
+   *"Bağlantıyı kestim ama protokol kaybolan paketleri yeniden gönderdi; 30 mesajın hepsi ulaştı."*
+4. **(İsteğe bağlı) Dosya + SHA-256** — Python'a güveniyorsan: iki Seri Monitörü **kapat**, `host` klasöründe
+   `python deney.py dosya resim.png` çalıştır, sonda **SHA-256 eşleşti** yazısını göster. Zamanın ya da
+   içinin rahat değilse bu adımı atla; slayt 8'de sonucu zaten anlatıyorsun.
 
 **B planı (mutlaka hazırla):** Demoyu bir gün önce evde **telefonla videoya çek.** Sınıfta bir şey ters
 giderse "canlı ortamda ışık koşulları farklı, aynı deneyi evde kaydettim" deyip videoyu oynat.
