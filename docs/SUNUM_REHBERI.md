@@ -127,7 +127,13 @@ SHA-256 eşleşmesi (dosya bit bit doğru), 30 cm'de hatasız, 50 cm sınırda (
 3. LED'leri yerleştir: **B'nin LED'i → A'nın fotodiyotuna değsin** (A'nın alıcısı yalnız temasla çalışır).
    **A'nın LED'i → B'nin fotodiyotuna** kısa mesafede (5–10 cm; B'de 1 MΩ var, değdirirsen doyar).
 4. Sınıf ışığı fazlaysa fotodiyotun önünü gölgele. Önce bir "deneme" mesajı gönderip `+ ONAY` geldiğini gör.
-5. İki kartta da `/arq sr` yaz (güvenilir iletim açık).
+5. **İki kartın EN (reset) düğmesine birer kez bas** (BOOT'a değil). Önceki ölçümlerden kalan ayarlar
+   (ör. "sessiz mod") temizlenir. Sonra iki kartta da `/arq sr` yaz (güvenilir iletim açık).
+6. Eşik kontrolü: A'da `/isik 1`, B'de `/esik` → ortadaki sayı (ışık) 1000–3000 olmalı; ilk sayı (eşik)
+   ışık ile sönük değerin **ortasında** (~700) olmalı, değilse B'nin trimpotunu çevir (saat yönü tersi = yükselt).
+   Eşik dipte kalırsa B ışığı görür (`kenar` sayar) ama çerçeveyi çözemez.
+7. Geri kanal: B'de `/isik 1`, A'da `/esik` → son rakam 1 olmalı. A'nın eşiği yüksekse (G29–G30'da 3,3k varsa)
+   bu yön çalışmaz: 3,3k yerine **470 Ω** tak (eşik ~1400 → ~260 mV).
 
 **Gösteri (4 adım, ~3 dk):**
 1. **"Işık görülüyor mu?"** — B'nin penceresine `/nisan 1`, A'nınkine `/isik 1` yaz. A'nın LED'i sürekli yanar,
