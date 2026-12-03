@@ -1,0 +1,173 @@
+# Sunum Rehberi — VLC ile Uçtan Uca Veri İletimi
+
+Bu dosya sunuma hazırlanman için: **ne anlatacağın, nasıl anlatacağın, demoyu nasıl yapacağın ve
+hocanın sorabileceği sorular.** Süre belli olmadığı için akış **~12 dakika sunum + ~5 dakika demo**
+varsayımıyla yazıldı; süre kısaysa ★ işaretli bölümleri öne al, gerisini kısalt.
+
+---
+
+## 1. Tek cümlede proje (ezberle)
+
+> "İki ESP32 kartı arasında, hazır hiçbir haberleşme kütüphanesi kullanmadan, **LED ışığıyla**
+> çift yönlü veri ilettim; fiziksel katmandan (Manchester kodlama) hata denetimine (CRC, Hamming)
+> ve güvenilir iletime (ARQ) kadar bütün katmanları kendim yazdım ve her birini ölçtüm."
+
+Sunumun her yerinde bu cümleye geri dön: **katmanlar + kendim yazdım + ölçtüm.**
+
+---
+
+## 2. Sunum akışı (slayt slayt)
+
+### Slayt 1 — Başlık (15 sn)
+Ad, ders (BİL321), proje adı. "Bugün ışıkla veri göndermeyi ve bunu canlı olarak göstereceğim."
+
+### Slayt 2 — Problem ve motivasyon ★ (1 dk)
+- VLC (Görünür Işık Haberleşmesi): LED'i insan gözünün fark edemeyeceği hızda yakıp söndürerek veri taşımak.
+- Neden? Radyo spektrumu kalabalık; ışık lisans gerektirmez, duvardan geçmez (güvenlik), hastane/uçak gibi
+  radyonun istenmediği yerlerde kullanılabilir. Li-Fi bu fikrin ticari adı.
+- **Hedef:** düşük maliyetli (iki ESP32 + birkaç lira parça) bir VLC bağlantısını sıfırdan kurmak ve
+  katman katman ölçmek.
+
+### Slayt 3 — Sistem blok şeması ★ (1,5 dk)
+```
+ PC ──USB── ESP32 A ── LED ~~~~ ışık ~~~~> fotodiyot ── LM358 ── ESP32 B ──USB── PC
+                     fotodiyot <~~~~ ışık ~~~~ LED  (geri kanal: onaylar)
+```
+- **Verici:** ESP32 pini → 2N2222 transistör → LED. (Pin LED'i doğrudan süremez; transistör anahtar görevi görür.)
+- **Alıcı 1. aşama — transempedans yükselteç:** fotodiyot ışıkla orantılı çok küçük bir **akım** üretir;
+  LM358 bu akımı **gerilime** çevirir. Kazancı geri besleme direnci (Rf) belirler: 10 kΩ → 1 MΩ.
+- **Alıcı 2. aşama — karşılaştırıcı:** gerilim eşikten büyükse 1, küçükse 0. ESP32 bu dijital kenarları kesmeyle yakalar.
+- Çift yön: her kartta hem verici hem alıcı var → onay (ACK) mesajları geri gelebiliyor.
+
+### Slayt 4 — Protokol yığını (katmanlar) ★ (2 dk)
+| Katman | Ne yaptım | Bir cümlelik açıklama |
+|---|---|---|
+| Fiziksel | Manchester, NRZ-OOK, 4-PPM | Bitleri ışık darbelerine çevirme |
+| Senkronizasyon | Önsöz (0xAA) + darbe ölçümü | Alıcı vericinin hızını kendisi öğreniyor |
+| Çerçeve | `AA AA │ 7E │ tür │ sıra │ uzunluk │ yük │ CRC` | Veriyi paketlere bölme |
+| Hata sezme | CRC-16-CCITT | Bozuk çerçeveyi anlama |
+| Hata düzeltme | Hamming(7,4) (FEC) | Tek bit hatasını onay beklemeden düzeltme |
+| Güvenilirlik | Stop-and-Wait, Go-Back-N, Selective Repeat | Kaybolanı yeniden gönderme |
+| Uygulama | Dosya aktarımı + SHA-256 | Dosyanın birebir aynı geldiğini kanıtlama |
+
+### Slayt 5 — Manchester kodlama (1 dk)
+- 1 = yüksek→düşük, 0 = düşük→yüksek. **Her bitin ortasında mutlaka bir geçiş var.**
+- Neden? (1) Alıcı saati bu geçişlerden çıkarır, ayrı saat hattı gerekmez. (2) LED ortalamada yarı yanık →
+  uzun "0" ya da "1" dizilerinde bile titreme/kayma olmaz.
+- Bedeli: 1 bit = 2 çip → 10 kçip/s'de en fazla 5 kbit/s.
+
+### Slayt 6 — Karşılaşılan sorunlar ve çözümler ★ (1,5 dk) — **hocaların en sevdiği kısım**
+| Sorun | Çözüm |
+|---|---|
+| LM358 yavaş → yüksek ve düşük darbeler eşit uzunlukta çıkmıyor (±10 µs) | Alıcıda **asimetri telafisi**: önsözde darbe kısalmasını ölçüp düzeltme |
+| ESP32 pinleri 3,3 V, LM358 çıkışı ~3,2 V — sınırda | 1k / 4,7k gerilim bölücü |
+| Ortam ışığı yüksek kazançlı alıcıyı doyuruyor | Loş ortam, fotodiyot önünü gölgeleme, eşik trimpotu |
+| Uzun mesafede sinyal çok küçük | Rf 10 kΩ → 100 kΩ → 1 MΩ, LED akımı ~25 → ~38 mA |
+| Fotodiyot bacakları breadboard'a oturmuyor (lehim yok) | Aynı deliğe direnç bacağı "kama" |
+| LED'i fotodiyota nişanlamak zor | **Sesli nişan aracı**: LED aç/kapa farkına göre bilgisayar bip sesi (ses tizleşince doğru açı) |
+
+### Slayt 7 — Sonuçlar ★ (2 dk)
+Grafikler: `analiz/sekiller/t3_t4_hiz_modulasyon.png`, `analiz/sekiller/t6_arq_goodput.png`
+
+| Deney | Sonuç |
+|---|---|
+| Temel bağlantı (10 kçip/s, 64 B) | BER = 0 (< 2·10⁻⁵), goodput **4429 bit/s** — teorik 4444'ün %99,7'si |
+| Hız (T3/T4) | Manchester 35 kçip/s'ye kadar hatasız (**15,3 kbit/s**); NRZ-OOK 35 kçip/s (30,6 kbit/s) |
+| ARQ, kayıpsız (T6, 64 B) | SW 3979, GBN 4424, SR 4424 bit/s |
+| ARQ, %20 kayıp (32 B) | **SR 3090** > SW 2396 > GBN 2287 bit/s; hepsinde 30/30 teslim |
+| Dosya aktarımı | 54,5 kB PNG, 4137 bit/s, **SHA-256 eşleşti**; %20 kayıpta da eşleşti |
+| Mesafe (T1, Rf 1 MΩ) | **30 cm'de 10 kçip/s 100/100 hatasız**; 50 cm sınırda (nişan sabit tutulamadı) |
+
+**Yorumlar (bunları kendi cümlelerinle söyle):**
+- *Neden 4429 bit/s, 5000 değil?* Her çerçevede önsöz + başlık + CRC var: 64 / (3+3+64+2) ≈ %89 verim.
+- *Kayıpsızken SW neden yavaş?* Her çerçeveden sonra onayı bekliyor; bekleme süresinde hat boş kalıyor.
+  GBN ve SR pencere sayesinde beklemeden gönderiyor.
+- *%20 kayıpta neden SR en iyi?* GBN bir çerçeve kaybolunca **ondan sonraki her şeyi** yeniden gönderiyor;
+  SR **yalnızca kaybolanı** gönderiyor.
+- *Hipotez H3 doğrulandı:* kayıpsız ve büyük çerçevede protokoller arası fark küçük (%11), küçük çerçevede büyük (%33).
+
+### Slayt 8 — Canlı demo (5 dk) — aşağıdaki 3. bölüm
+
+### Slayt 9 — Sonuç ve gelecek çalışmalar (45 sn)
+- Bütün katmanlar çalışıyor ve ölçüldü; dosya ışıkla, bit bit doğru taşınıyor.
+- Sınırlar: mesafe (30 cm güvenilir), ortam ışığına duyarlılık, mekanik nişan.
+- Gelecek: lens / optik filtre ile menzil, AC kuplaj (ortam ışığını süzmek), daha hızlı op-amp, lehimli/sabit düzenek.
+
+---
+
+## 3. Canlı demo senaryosu
+
+**Hazırlık (sunumdan önce, sınıfta, 10 dk):**
+1. Kartları bilgisayara tak. Hangi port hangi kart: `arduino-cli board list`; B, `/esik` komutunda trimpot değerini gösteren karttır.
+2. LED'leri yerleştir: **B'nin LED'i → A'nın fotodiyotuna değsin** (A'da hâlâ 10 kΩ var).
+   **A'nın LED'i → B'nin fotodiyotuna** kısa mesafede.
+3. Sınıf ışığı fazlaysa fotodiyotun önünü gölgele.
+4. `python host/nisan.py --tx COM3 --rx COM4 --sure 30` ile nişanı kontrol et (ses tiz olmalı).
+
+**Gösteri (4 adım):** 1. ve 2. adım Arduino IDE Seri Monitörü'nden (115200 baud) yapılır.
+3. adımdan önce **Seri Monitörü kapat**, yoksa Python portu açamaz ("Erişim engellendi").
+Python komutları `host` klasöründen çalıştırılır.
+1. **"Işık yanıyor mu?"** — `/isik 1`: LED yanar; elini arasına koy → alıcı seviyesi düşer. *(Seyirci için en anlaşılır an.)*
+2. **Mesaj gönder** — A'nın seri ekranına "merhaba" yaz → B'de görünür. *"Bu yazı şu an ışıkla gitti."*
+3. **Dosya aktarımı** — `python deney.py dosya <küçük bir resim>` → sonunda **SHA-256 eşleşti** yazısını göster.
+   *"SHA-256, dosyanın parmak izi. İki taraftaki parmak izi aynı → dosya tek bit bile bozulmadan geldi."*
+4. **ARQ gösterisi (en etkileyici)** — aktarım sürerken **elini bir saniye ışığın önüne koy**:
+   ekranda yeniden gönderimler görünür, aktarım kaldığı yerden devam eder ve **SHA-256 yine eşleşir**.
+   *"Bağlantı koptu ama protokol kaybolan paketleri yeniden gönderdi; veri yine eksiksiz."*
+
+**B planı (mutlaka hazırla):** Demoyu bir gün önce evde **telefonla videoya çek.** Sınıfta bir şey ters
+giderse "canlı ortamda ışık koşulları farklı, aynı deneyi evde kaydettim" deyip videoyu oynat.
+Bu tamamen kabul edilebilir bir durumdur; panik yapma.
+
+---
+
+## 4. Olası sorular ve cevaplar
+
+**S: Neden Manchester? NRZ daha hızlı değil mi?**
+C: Evet, NRZ-OOK aynı çip hızında iki kat bit taşıyor, ben de ölçtüm (35 kçip/s'de 30,6 kbit/s). Ama
+Manchester'da her bitte geçiş olduğu için alıcı saati kendisi çıkarıyor ve LED ortalama parlaklığı sabit kalıyor.
+Güvenilirlik için Manchester'ı varsayılan yaptım.
+
+**S: CRC ile Hamming arasındaki fark ne?**
+C: CRC hatayı **sezer** (bozuk çerçeveyi atarım, ARQ yeniden ister). Hamming(7,4) tek bit hatayı **düzeltir**,
+ama her 4 bit için 3 fazla bit eklediği için hızı düşürür. Hata az olan kanalda CRC + ARQ daha verimli.
+
+**S: BER nasıl ölçtün?**
+C: Yükü bilinen bir sözde rastgele diziyle (PRBS-15) doldurdum; alıcı aynı diziyi üretip gelen her biti
+karşılaştırıyor. Hata çıkmadığında %95 güvenli üst sınır olarak 3/N yazdım.
+
+**S: Neden 50 cm'ye ulaşamadın?**
+C: Işık mesafenin karesiyle zayıflıyor. 1 MΩ kazançla 50 cm'de sinyal anlık olarak 300 mV'a çıktı ama
+LED'i elle o açıda sabit tutamadım; sorun elektronikte değil mekanik nişanda. Lens ya da sabit bir düzenekle
+çözülebilir. *(Dürüst ve ölçüme dayalı bir cevap; savunmaya geçme.)*
+
+**S: Yapay zekâ kullandın mı?**
+C: Raporun yapay zekâ beyanı bölümündekiyle **aynı** cevabı ver. Kodu ve ölçümleri açıklayabildiğini
+göstermek en güçlü cevap; bu rehberdeki her şeyi kendi cümlelerinle anlatabiliyor olman bunun kanıtı.
+
+**S: Gerçek hayatta nerede kullanılır?**
+C: Li-Fi (aydınlatma lambalarından internet), araçlar arası haberleşme (stop lambaları), hastane ve uçak gibi
+radyonun istenmediği ortamlar, su altı haberleşmesi.
+
+**S: Ortam ışığı neden sorun?**
+C: Alıcı DC kuplajlı: lamba ışığı da fotodiyota akım ekliyor, yüksek kazançta yükseltecin çıkışını tavana
+(doyuma) itiyor; LED'in küçük değişimi kayboluyor. Çözüm AC kuplaj ya da optik filtre.
+
+---
+
+## 5. Okula götürme kontrol listesi
+- [ ] 2 ESP32 + 2 **veri** USB kablosu (şarj kablosu olmasın)
+- [ ] 2 breadboard (taşırken kabloların çıkmaması için kutuda düz taşı)
+- [ ] Yedek: 1 fotodiyot, 2 LED, birkaç 220 Ω ve 3,3k direnç, dişi-erkek kablolar
+- [ ] Bilgisayar: Python + pyserial kurulu, proje klasörü, demo için küçük bir resim dosyası
+- [ ] Demo videosu telefonda **ve** bilgisayarda
+- [ ] Slaytlar USB bellekte de
+
+## 6. Çalışma planı (sunuma kadar)
+| Gün | Yapılacak |
+|---|---|
+| 1. gün | Bu rehberi oku; 1. ve 2. bölümü **sesli** anlatmayı dene |
+| 2. gün | Slaytları bitir; 4. bölümdeki soruları kendi cümlelerinle cevapla |
+| 3. gün | Demoyu baştan sona dene **ve videoya çek** |
+| 4. gün | Saat tutarak tam prova (gerekirse birine dinlet) |
+| Sunum günü | Erken git, 3. bölümdeki hazırlığı yap |
