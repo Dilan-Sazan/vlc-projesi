@@ -95,4 +95,6 @@ karşılaştırılmasıyla ölçülür (CRC'si bozuk çerçeveler dahil); hata y
 - [x] NRZ-OOK ve 4-PPM (firmware; Python referansında yalnız Manchester)
 - [x] Test yürütücü ve CSV kaydı (host/deney.py), grafikler (analiz/grafik.py)
 - [x] Dosya gönderimi + SHA-256 doğrulama (rapor 7.2): `deney.py dosya <dosya>` (tek PC, `dosya.csv`), `dosya.py gonder|al` (iki PC) — ışıkla doğrulandı: 5,9 kB metin ve 54,5 kB PNG iki yönde SHA-256 eşleşti (~4,1 kbit/s); %20 yapay kayıpla SW/GBN/SR üçünde de eşleşti
-- [ ] T1–T7 deneyleri: T3, T4, T6 temas mesafesinde ölçüldü; mesafe gerektirenler (T1, T2, T5, T7) için Rf = 100 kΩ / 1 MΩ bekleniyor
+- [x] T1 mesafe (B alıcısı Rf = 1 MΩ, loş ortam, fotodiyot önü gölgeli, A LED'i 3×220 Ω paralel): **30 cm'de 10 kçip/s 100/100 çerçeve hatasız** (16 B, 3307 bit/s); 1000 × 64 B'de 771/1000 sağlam, BER 0 (< 7,6·10⁻⁶). 50 cm'de LED katkısı anlık ~300 mV görüldü ama nişan sabit tutulamadı → veri geçmedi (sınırda). Fotodiyot lehimsiz: BPW34 bacaklarının yanına aynı deliğe 3,3k direnç bacağı "kama" olarak itildi.
+- [x] Sesli nişan yardımcısı: `python host/nisan.py --tx COM3 --rx COM4` (LED aç/kapa farkına göre bip; ortam ışığından etkilenmez)
+- [ ] T2, T5 (mesafede), T7 ve ≥1000 × 3 tekrar ölçümleri
