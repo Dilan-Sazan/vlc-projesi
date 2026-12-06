@@ -125,15 +125,19 @@ SHA-256 eşleşmesi (dosya bit bit doğru), 30 cm'de hatasız, 50 cm sınırda (
    Port numaraları USB girişine göre değişebilir: B, `/esik` yazınca trimpot eşiğini gösteren karttır.
 2. İki pencerede de **Seri Monitör**ü aç, hızı **115200 baud** yap.
 3. LED'leri yerleştir: **B'nin LED'i → A'nın fotodiyotuna değsin** (A'nın alıcısı yalnız temasla çalışır).
-   **A'nın LED'i → B'nin fotodiyotuna** kısa mesafede (5–10 cm; B'de 1 MΩ var, değdirirsen doyar).
-4. Sınıf ışığı fazlaysa fotodiyotun önünü gölgele. Önce bir "deneme" mesajı gönderip `+ ONAY` geldiğini gör.
+   **A'nın LED'i → B'nin fotodiyotuna** değsin ya da çok yakın dursun. Yerini bulmak için B'de `/nisan 1`:
+   B'nin LED'i yandığı anda doğru yer. USB takıp çıkarırken LED'ler kayar, her seferinde kontrol et.
+4. Masayı pencereden uzak tut; gerekirse perdeyi kapat (bkz. 6).
 5. **İki kartın EN (reset) düğmesine birer kez bas** (BOOT'a değil). Önceki ölçümlerden kalan ayarlar
-   (ör. "sessiz mod") temizlenir. Sonra iki kartta da `/arq sr` yaz (güvenilir iletim açık).
-6. Eşik kontrolü: A'da `/isik 1`, B'de `/esik` → ortadaki sayı (ışık) 1000–3000 olmalı; ilk sayı (eşik)
-   ışık ile sönük değerin **ortasında** (~700) olmalı, değilse B'nin trimpotunu çevir (saat yönü tersi = yükselt).
-   Eşik dipte kalırsa B ışığı görür (`kenar` sayar) ama çerçeveyi çözemez.
-7. Geri kanal: B'de `/isik 1`, A'da `/esik` → son rakam 1 olmalı. A'nın eşiği yüksekse (G29–G30'da 3,3k varsa)
-   bu yön çalışmaz: 3,3k yerine **470 Ω** tak (eşik ~1400 → ~260 mV).
+   (ör. "sessiz mod") temizlenir. Sonra **iki kartta da** `/hiz 2000` ve `/arq sr` yaz.
+   (Reset hızı 10000'e döndürür; sunum düzeneğinde 10000'de B kilitlenemedi, 2000'de 30/30 hatasız.)
+6. **Işık kapağı:** LED–fotodiyot buluşma noktalarını kâğıtla örtüp perde/gölge kullan. B (1 MΩ) oda ışığına
+   çok duyarlı: güneşli odada LED kapalıyken 1963 mV gördü, eşiğin çok üstünde → hiçbir şey çözülmedi.
+7. Eşik kontrolü: A'da `/isik 0` iken B'de `/esik` → ortadaki sayı **~500 ve altı** olmalı; A'da `/isik 1`
+   iken 1500–3134. İlk sayı (eşik) bu ikisinin **ortasında** olmalı (~1600–1900); değilse B'nin trimpotunu
+   çevir (saat yönü tersi = yükselt, tur başına ~145 mV). Eşik alt seviyeye yakınsa B kenar sayar ama kilitlenemez.
+8. Geri kanal: B'de `/isik 1`, A'da `/esik` → son rakam 1 olmalı (A'da G29–G30 = 470 Ω, eşik ~260 mV).
+9. Deneme: A'da `merhaba` → B'de `ALINDI`, A'da `+ ONAY`. Sonra `/test 30` (~10 s sürer, el ile kesmeye yeter).
 
 **Gösteri (4 adım, ~3 dk):**
 1. **"Işık görülüyor mu?"** — B'nin penceresine `/nisan 1`, A'nınkine `/isik 1` yaz. A'nın LED'i sürekli yanar,
