@@ -8,16 +8,23 @@ https://claude.ai/artifact/S8SietPN2EJrFkYAAfmNJx — PowerPoint (.pptx) veya PD
 
 | # | Slayt | Süre | Toplam |
 |---|---|---|---|
-| 1 | Kapak | 20 sn | 0:20 |
-| 2 | Neden ışık? | 40 sn | 1:00 |
-| 3 | Sistem (donanım) | 60 sn | 2:00 |
-| 4 | Protokol katmanları | 50 sn | 2:50 |
-| 5 | Sorunlar ve çözümler | 60 sn | 3:50 |
-| 6 | Hız ve modülasyon | 45 sn | 4:35 |
-| 7 | ARQ karşılaştırması | 45 sn | 5:20 |
-| 8 | Dosya ve mesafe | 40 sn | 6:00 |
-| 9 | **Canlı demo** | 3 dk | 9:00 |
-| 10 | Sonuç + sorular | 30 sn | 9:30 |
+| 1 | Kapak | 15 sn | 0:15 |
+| 2 | Neden ışık? | 30 sn | 0:45 |
+| 3 | Temel fikir: LED yanık = 1, sönük = 0 | 35 sn | 1:20 |
+| 4 | Sözlük (başvuru; hızlı geç) | 20 sn | 1:40 |
+| 5 | Sistem (donanım) | 45 sn | 2:25 |
+| 6 | Manchester kodlama | 40 sn | 3:05 |
+| 7 | Çerçeve (paket) yapısı | 35 sn | 3:40 |
+| 8 | Protokol katmanları (özet) | 25 sn | 4:05 |
+| 9 | ARQ nedir? | 40 sn | 4:45 |
+| 10 | Sorunlar ve çözümler | 40 sn | 5:25 |
+| 11 | Hız ve modülasyon | 30 sn | 5:55 |
+| 12 | ARQ karşılaştırması | 30 sn | 6:25 |
+| 13 | Dosya ve mesafe | 30 sn | 6:55 |
+| 14 | **Canlı demo** | 2 dk 30 sn | 9:25 |
+| 15 | Sonuç + sorular | 25 sn | 9:50 |
+
+> Slaytlardaki konuşmacı notları biraz uzun yazıldı; okurken her slaytta 1–2 cümleyi atlayarak bu sürelere sığarsın. Sözlük slaytını okuma, "bu kelimeler sunumda geçecek" deyip geç.
 
 Aşağıdaki 2. bölüm slaytların daha ayrıntılı açıklaması; sunumda hepsini söylemen gerekmiyor,
 **konuşmacı notları** 10 dakikaya göre kısaltılmış hâlidir. Süre sıkışırsa 4. ve 6. slaytı kısa geç.
